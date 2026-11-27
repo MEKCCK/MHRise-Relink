@@ -9,6 +9,7 @@ work/
 # Fetched by tools/setup.sh / built by tools/build_apk.sh.
 third_party/
 build/
+build-*/
 *.apk
 *.jks
 *.keystore

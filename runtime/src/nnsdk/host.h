@@ -79,6 +79,8 @@ struct NnsdkHost {
     // El teclado (NnsdkText); nullptr en la terminal: nombre.txt o "Flip", como antes.
     NnsdkText* text_input;
     void (*ask_text)(NnsdkText*);
+    // The loader-owned UI callback keeps Lua out of libnnsdk's link dependencies.
+    void (*service_mod_ui_frame)();
 };
 
 extern "C" void nnsdk_attach(const NnsdkHost* host);

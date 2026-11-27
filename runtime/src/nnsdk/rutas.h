@@ -1,6 +1,6 @@
 #pragma once
 // Dónde está cada parte del volcado del juego. La pantalla de inicio de la APK (SetupActivity) busca el volcado en la
-// carpeta que elige el usuario y lo apunta en <datos>/rutas.txt ("exefs=", "romfs=", "aoc <índice>="); sin ese
+// carpeta que elige el usuario y lo apunta en <datos>/rutas.txt ("profile=", "exefs=", "romfs=", "aoc <índice>="); sin ese
 // archivo, lo de siempre: <datos>/exefs, <datos>/romfs y <datos>/aoc/<índice>. Solo cabecera: la usan el loader y
 // libnnsdk.so, cada uno con su copia (NIER_DATA tiene que estar puesta antes de la primera llamada).
 
@@ -13,7 +13,7 @@
 namespace rutas {
 
 struct Paths {
-    std::string exefs, romfs;
+    std::string exefs, romfs, profile;
     std::map<int, std::string> aoc;  // índice del DLC -> su RomFS; solo con rutas.txt
     bool from_file = false;
 };
@@ -34,7 +34,9 @@ inline const Paths& get() {
             const char* eq = strchr(line, '=');
             if (line[0] == '#' || !eq) continue;
             const std::string key(line, eq - line), value(eq + 1);
-            if (key == "exefs") {
+            if (key == "profile") {
+                p.profile = value;
+            } else if (key == "exefs") {
                 p.exefs = value;
             } else if (key == "romfs") {
                 p.romfs = value;

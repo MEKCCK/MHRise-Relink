@@ -1,16 +1,21 @@
 #!/usr/bin/env bash
 # Builds a minimal static FFmpeg (MP4 demuxer + H.264/AAC parsers, LGPL only) for arm64 Android into
 # third_party/ffmpeg-android/. Only libavformat is used at run time (to read the game's videos when Android's own
-# extractor finds no tracks); decoding stays in MediaCodec. Run once, before tools/build_apk.sh. If this folder is
-# missing the APK still builds, just without the FFmpeg fallback.
+# extractor finds no tracks); decoding stays in MediaCodec. tools/build_apk.sh builds this when it is missing.
 # Construye un FFmpeg mínimo y estático (demuxer MP4, LGPL) para arm64 en third_party/ffmpeg-android/.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
 NDK="${NDK_DIR:-$SDK/ndk/28.2.13676358}"
+if command -v cygpath >/dev/null 2>&1; then
+  SDK="$(cygpath -u "$SDK")"
+  NDK="$(cygpath -u "$NDK")"
+fi
+HOST_CC=cc
 case "$(uname -s)" in
   Darwin) HOST_TAG=darwin-x86_64 ;;
+  MINGW*|MSYS*|CYGWIN*) HOST_TAG=windows-x86_64; HOST_CC="clang --target=x86_64-pc-windows-msvc -fuse-ld=link" ;;
   *) HOST_TAG=linux-x86_64 ;;
 esac
 TCB="$NDK/toolchains/llvm/prebuilt/$HOST_TAG"
@@ -25,7 +30,17 @@ BUILD="$TP/ffmpeg-build"
 API=30
 JOBS="${JOBS:-$(getconf _NPROCESSORS_ONLN 2> /dev/null || echo 4)}"
 
-[ -f "$OUT/lib/libavformat.a" ] && { echo "ffmpeg: already built ($OUT)"; exit 0; }
+if [ -f "$OUT/lib/libavformat.a" ] \
+  && [ -f "$OUT/lib/libavcodec.a" ] \
+  && [ -f "$OUT/lib/libavutil.a" ] \
+  && [ -f "$OUT/include/libavformat/avformat.h" ] \
+  && [ -f "$OUT/include/libavcodec/avcodec.h" ] \
+  && [ -f "$OUT/include/libavutil/avutil.h" ] \
+  && [ -f "$OUT/include/libavutil/avconfig.h" ] \
+  && [ -f "$OUT/include/libavutil/ffversion.h" ]; then
+  echo "ffmpeg: already built ($OUT)"
+  exit 0
+fi
 
 mkdir -p "$TP"
 if [ ! -d "$SRC" ]; then
@@ -41,10 +56,16 @@ fi
 export PATH="$TCB/bin:$PATH"
 rm -rf "$BUILD" "$OUT"
 mkdir -p "$BUILD" "$OUT"
+export TMPDIR="$BUILD"
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*) TEMP="$(cygpath -m "$BUILD")"; TMP="$TEMP" ;;
+  *) TEMP="$BUILD"; TMP="$BUILD" ;;
+esac
+export TEMP TMP
 cd "$BUILD"
 "$SRC/configure" --prefix="$OUT" \
   --enable-cross-compile --target-os=android --arch=aarch64 \
-  --cc="aarch64-linux-android$API-clang" --cxx="aarch64-linux-android$API-clang++" \
+  --host-cc="$HOST_CC" --cc="aarch64-linux-android$API-clang" --cxx="aarch64-linux-android$API-clang++" \
   --ar=llvm-ar --nm=llvm-nm --ranlib=llvm-ranlib --strip=llvm-strip \
   --sysroot="$TCB/sysroot" --enable-pic \
   --disable-everything --disable-programs --disable-doc --disable-network --disable-autodetect \
@@ -52,5 +73,22 @@ cd "$BUILD"
   --enable-static --disable-shared --enable-protocol=file --enable-demuxer=mov \
   --enable-parser=h264,aac --enable-decoder=h264,aac > configure.log 2>&1 \
   || { tail -30 configure.log; exit 1; }
-make -j"$JOBS" install-libs install-headers > build.log 2>&1 || { tail -40 build.log; exit 1; }
+if command -v cygpath >/dev/null 2>&1; then
+  DRIVE="$(cygpath -m "$ROOT" | cut -d: -f1)"
+  DRIVE_LOWER="$(printf "%s" "$DRIVE" | tr "[:upper:]" "[:lower:]")"
+  sed -i "s|/$DRIVE_LOWER/|$DRIVE:/|g" Makefile ffbuild/config.mak
+  TMPDIR="$(cygpath -m "$BUILD")"
+  TEMP="$TMPDIR"
+  TMP="$TMPDIR"
+  export TMPDIR TEMP TMP
+fi
+make -j"$JOBS" install-libs > build.log 2>&1 || { tail -40 build.log; exit 1; }
+# GNU install's long multi-source command can truncate its destination under Git Bash on Windows.
+for component in avutil avcodec avformat; do
+  mkdir -p "$OUT/include/lib$component"
+  for header in "$SRC/lib$component/"*.h; do
+    cp -f "$header" "$OUT/include/lib$component/"
+  done
+done
+cp -f "$BUILD/libavutil/avconfig.h" "$BUILD/libavutil/ffversion.h" "$OUT/include/libavutil/"
 echo "ffmpeg: ok -> $OUT"

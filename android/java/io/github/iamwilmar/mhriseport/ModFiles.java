@@ -17,11 +17,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
-// The mods folder, as Eden lays out a game's add-ons: <data>/mods/<name>/romfs/... (files that replace the game's,
-// fs.cpp) and <data>/mods/<name>/cheats/<build id>.txt (Atmosphere cheats, cheats.cpp). A folder whose name starts with
-// '#' is turned off. What the settings menu's Mods section reads and changes.
+// The active profile's mods folder, as Eden lays out a game's add-ons: <data>/mods/<name>/romfs/... (fs.cpp) and
+// <data>/mods/<name>/cheats/<build id>.txt (cheats.cpp).
 final class ModFiles {
     private ModFiles() {}
+    private static volatile File sharedRoot;
 
     static final class Mod {
         String name;      // without the '#'
@@ -37,7 +37,30 @@ final class ModFiles {
     }
 
     static File modsDir(File data) {
-        return new File(data, "mods");
+        File root = sharedRoot;
+        return root != null ? root : new File(data, "mods");
+    }
+
+    static File selectProfileRoot(File activeData) {
+        return activeData == null ? null : new File(activeData, "mods");
+    }
+
+    static void setSharedRoot(File root) {
+        sharedRoot = root;
+    }
+
+    static void restoreSharedRoot(File privateData, File fallbackData) {
+        File root = null;
+        if (privateData != null) {
+            try {
+                String path = new String(Files.readAllBytes(new File(privateData, "mods_directory.txt").toPath()),
+                        StandardCharsets.UTF_8).trim();
+                File candidate = new File(path);
+                if (!path.isEmpty() && candidate.isAbsolute() && candidate.isDirectory()) root = candidate;
+            } catch (IOException ignored) {
+            }
+        }
+        sharedRoot = root != null ? root : fallbackData == null ? null : new File(fallbackData, "mods");
     }
 
     static List<Mod> list(File data) {

@@ -94,13 +94,20 @@ void I2F(TranslatorVisitor& v, u64 insn, IR::U32U64 src) {
     }
     const int conversion_src_bitsize{i2f.int_format == IntFormat::U64 ? 64 : 32};
     const int dst_bitsize{BitSize(i2f.float_format)};
+    const bool negate_integer{i2f.neg != 0 && i2f.abs == 0 && is_signed &&
+                              src_bitsize == 32 && dst_bitsize == 32 &&
+                              i2f.fp_rounding == FpRounding::RN};
+    if (negate_integer) {
+        // Avoid Adreno miscompiling the floating-point negation and INT_MIN select.
+        src = v.ir.INeg(src);
+    }
     const IR::FpControl fp_control{
         .no_contraction = false,
         .rounding = CastFpRounding(i2f.fp_rounding),
         .fmz_mode = IR::FmzMode::DontCare,
     };
     auto value{v.ir.ConvertIToF(size_t(dst_bitsize), size_t(conversion_src_bitsize), is_signed, src, fp_control)};
-    if (i2f.neg != 0) {
+    if (i2f.neg != 0 && !negate_integer) {
         if (i2f.abs != 0 || !is_signed) {
             // We know the value is positive
             value = v.ir.FPNeg(value);

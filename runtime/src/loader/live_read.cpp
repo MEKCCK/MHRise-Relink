@@ -1,4 +1,5 @@
 #include "loader/live_read.h"
+#include "nnsdk/game_profile.h"
 #include "loader/application_lua.h"
 #include "loader/screen_projection.h"
 #include "loader/lua_mod_hooks.h"
@@ -30,6 +31,7 @@ std::vector<std::pair<uintptr_t, uintptr_t>> releases;
 ReadFrame &frame(lua_State *L) {
   return *static_cast<ReadFrame *>(lua_touserdata(L, lua_upvalueindex(1)));
 }
+const game_profile::ManagedRuntimeAddresses &managed_runtime(ReadFrame &f);
 bool isa(Tdb &t, uint32_t id, uint32_t expected) {
   if (!expected)
     return true;
@@ -69,8 +71,9 @@ void push_obj(lua_State *L, ReadFrame &f, uintptr_t obj, uint32_t expected) {
   auto *handle = static_cast<Object *>(lua_newuserdatauv(L, sizeof(Object), 0));
   *handle = {obj, id};
   if (f.persistent) {
-    reinterpret_cast<void (*)(uintptr_t)>(f.main.addr(0x6b43e80))(obj);
-    handle->release = f.main.addr(0x6b44408);
+    const auto &addresses = managed_runtime(f);
+    reinterpret_cast<void (*)(uintptr_t)>(f.main.addr(addresses.retain.rva))(obj);
+    handle->release = f.main.addr(addresses.release.rva);
   }
   luaL_setmetatable(L, object_mt);
   if (f.persistent) {
@@ -327,6 +330,12 @@ uintptr_t engine_context(ReadFrame &f) {
     throw std::runtime_error("Managed reflection requires an engine thread");
   return ctx;
 }
+const game_profile::ManagedRuntimeAddresses &managed_runtime(ReadFrame &f) {
+  const auto *profile = game_profile::for_build_id(f.main.build_id);
+  if (!profile || !profile->managed_mod_features_verified)
+    throw std::runtime_error("Managed runtime profile does not match this NS build");
+  return profile->managed_runtime;
+}
 uintptr_t managed_string(lua_State *L, ReadFrame &f, int index) {
   size_t len = 0;
   auto raw = lua_tolstring(L, index, &len);
@@ -335,7 +344,8 @@ uintptr_t managed_string(lua_State *L, ReadFrame &f, int index) {
   if (utf16.size() > INT32_MAX)
     throw std::runtime_error("Managed string too long");
   using NewString = uintptr_t (*)(uintptr_t, size_t, const char16_t *, int);
-  auto str = reinterpret_cast<NewString>(f.main.addr(0x6b638b8))(
+  auto str = reinterpret_cast<NewString>(
+      f.main.addr(managed_runtime(f).new_string.rva))(
       engine_context(f), utf16.size(), nullptr, 0);
   if (!str || actual_type(f.db, str) != f.db.find("System.String") ||
       *reinterpret_cast<const int32_t *>(str + 0x10) != int32_t(utf16.size()))
@@ -345,7 +355,8 @@ uintptr_t managed_string(lua_State *L, ReadFrame &f, int index) {
 }
 uintptr_t allocate_managed(ReadFrame &f, uint32_t expected, bool persistent) {
   using Allocate = uintptr_t (*)(uintptr_t, const uint8_t *, int);
-  auto instance = reinterpret_cast<Allocate>(f.main.addr(0x6b64068))(
+  auto instance = reinterpret_cast<Allocate>(
+      f.main.addr(managed_runtime(f).allocate_object.rva))(
       engine_context(f), f.db.types.data() + 72ull * expected, persistent ? 1 : 0);
   if (!instance || actual_type(f.db, instance) != expected)
     throw std::runtime_error("Game VM could not allocate " + f.db.full_name(expected));
@@ -562,7 +573,8 @@ uintptr_t invoke_reference_method(lua_State *L, ReadFrame &f, uint32_t method,
   call.arguments = args.data();
   call.receiver = receiver;
   (void)function(f, method);
-  auto table = *reinterpret_cast<const uintptr_t *>(f.main.addr(0x12a7a798));
+  auto table = *reinterpret_cast<const uintptr_t *>(
+      f.main.addr(managed_runtime(f).signature_table_pointer));
   auto entry = table + sizeof(uintptr_t) * read<uint16_t>(db.byte_pool, sig + 2);
   if (!f.main.contains(entry) || !f.main.contains(entry + sizeof(uintptr_t) - 1))
     throw std::runtime_error("Managed invocation table unavailable");
@@ -657,7 +669,8 @@ int managed_call(lua_State *L, ReadFrame &f, uint32_t method,
       args[i] = method_argument(L, f, arg + i, d.parameter_type(sig, i + 1), true);
     using Invoke = uintptr_t (*)(uintptr_t, const uint8_t *, uintptr_t,
                                  const uintptr_t *, uint32_t);
-    result = reinterpret_cast<Invoke>(f.main.addr(0x6b61f2c))(
+    result = reinterpret_cast<Invoke>(
+        f.main.addr(managed_runtime(f).invoke.rva))(
         ctx, d.methods.data() + 12ull * method, receiver, args.data(), count);
   }
   auto &exception = *reinterpret_cast<uintptr_t *>(exception_frame + 0x18);
@@ -791,7 +804,14 @@ uintptr_t motion_node(ReadFrame &f, uintptr_t tree, uint64_t id) {
   if (!tree)
     return 0;
   using Lookup = uintptr_t (*)(uintptr_t, uint64_t);
-  return reinterpret_cast<Lookup>(f.main.addr(0x7d2513c))(tree, id);
+  const auto *profile = game_profile::for_build_id(f.main.build_id);
+  if (!profile || !profile->live.motion_node_lookup.rva)
+    throw std::runtime_error("Motion node lookup unavailable for this build");
+  const auto address = profile->live.motion_node_lookup;
+  if (uint64_t(address.rva) + 4 > f.main.seg_size[0] ||
+      *reinterpret_cast<const uint32_t *>(f.main.addr(address.rva)) != address.first_instruction)
+    throw std::runtime_error("Motion node lookup code differs from the build profile");
+  return reinterpret_cast<Lookup>(f.main.addr(profile->live.motion_node_lookup.rva))(tree, id);
 }
 int node_status(lua_State *L) {
   auto tree = layer_tree(L, lua_upvalueindex(2));
@@ -933,7 +953,10 @@ struct NativeTypes {
 int native_singleton(lua_State *L) {
   auto &f = frame(L);
   const char *name = luaL_checkstring(L, 1);
-  const auto &registry = *reinterpret_cast<const NativeTypes *>(f.main.addr(0x12a8c030));
+  const auto *profile = game_profile::for_build_id(f.main.build_id);
+  if (!profile || !profile->live.native_type_registry)
+    return luaL_error(L, "Native type registry unavailable for this build");
+  const auto &registry = *reinterpret_cast<const NativeTypes *>(f.main.addr(profile->live.native_type_registry));
   if (registry.size > registry.capacity || (registry.size && !registry.items))
     return luaL_error(L, "Invalid native type registry");
   // Cache the index, not the instance. Revalidate it if the registry changes.
@@ -996,13 +1019,16 @@ int push_runtime_type(lua_State *L, ReadFrame &f, uint32_t id) {
     return 1;
   }
   // System.Object.GetType indexes the managed System.Type table by TDB ID.
-  auto slot = *reinterpret_cast<uintptr_t *>(f.main.addr(0x12674830));
+  const auto *profile = game_profile::for_build_id(f.main.build_id);
+  if (!profile || !profile->live.runtime_type_pointer)
+    throw std::runtime_error("Runtime type table unavailable for this build");
+  auto slot = *reinterpret_cast<uintptr_t *>(f.main.addr(profile->live.runtime_type_pointer));
   auto table = slot ? *reinterpret_cast<const uintptr_t *const *>(slot) : nullptr;
   if (!table)
     throw std::runtime_error("Runtime type table unavailable");
   if (!f.persistent) {
     auto get = reinterpret_cast<uintptr_t (*)(uintptr_t, uintptr_t)>(
-        function(f, 704591));
+        function(f, f.db.lookup_method(actual_type(f.db, f.manager), "GetType()", 0)));
     if (get(f.context, f.manager) != table[actual_type(f.db, f.manager)])
       throw std::runtime_error("Runtime type table mismatch");
   }
@@ -1313,14 +1339,27 @@ int descriptor_create_instance(lua_State *L) {
 }
 static uintptr_t camera_address(ReadFrame &f) {
   auto ctx = engine_context(f);
-  auto slot = *reinterpret_cast<const uintptr_t *>(f.main.addr(0x12674898));
+  const auto *profile = game_profile::for_build_id(f.main.build_id);
+  if (!profile || !profile->live.scene_manager_pointer)
+    throw std::runtime_error("Primary camera unavailable for this build");
+  auto slot = *reinterpret_cast<const uintptr_t *>(f.main.addr(profile->live.scene_manager_pointer));
   auto scene = slot ? *reinterpret_cast<const uintptr_t *>(slot) : 0;
   using Get = uintptr_t (*)(uintptr_t, uintptr_t);
-  auto view = scene ? reinterpret_cast<Get>(function(f, 734924))(ctx, scene) : 0;
-  return view ? reinterpret_cast<Get>(function(f, 734346))(ctx, view) : 0;
+  auto main_view = f.db.lookup_method(f.db.find("via.SceneManager"), "get_MainView", 0);
+  auto primary = f.db.lookup_method(f.db.find("via.SceneView"), "get_PrimaryCamera", 0);
+  if (!main_view || !primary)
+    throw std::runtime_error("Primary camera metadata unavailable");
+  auto view = scene ? reinterpret_cast<Get>(function(f, main_view))(ctx, scene) : 0;
+  return view ? reinterpret_cast<Get>(function(f, primary))(ctx, view) : 0;
 }
 std::optional<CameraMatrices> camera_matrices(lua_State *L) {
+  lua_rawgetp(L, LUA_REGISTRYINDEX, &frame_key);
+  const bool has_frame = lua_touserdata(L, -1) != nullptr;
+  lua_pop(L, 1);
+  if (!has_frame) return std::nullopt;
   auto &f = live_frame(L);
+  const auto *profile = game_profile::for_build_id(f.main.build_id);
+  if (!profile || !profile->live.scene_manager_pointer) return std::nullopt;
   auto camera = camera_address(f);
   if (!camera) return std::nullopt;
   auto type = f.db.find("via.Camera");
@@ -1343,7 +1382,7 @@ int primary_camera(lua_State *L) {
   try {
     auto &f = frame(L);
     auto cam = camera_address(f);
-    push_obj(L, f, cam, f.db.parameter_type(f.db.signature_offset(734346), 0));
+    push_obj(L, f, cam, f.db.find("via.Camera"));
     return 1;
   } catch (const std::exception &e) {
     lua_pushstring(L, e.what());
@@ -1351,17 +1390,24 @@ int primary_camera(lua_State *L) {
   return lua_error(L);
 }
 uintptr_t current_vm_context(const Module &m) {
+  const auto *profile = game_profile::for_build_id(m.build_id);
+  if (!profile || !profile->managed_mod_features_verified)
+    return 0;
+  const auto &addresses = profile->managed_runtime;
   size_t words = 0;
   auto *layout = tls::observed_layout(words);
   if (!layout || words <= 4)
     return 0;
   int32_t index;
   memcpy(&index, reinterpret_cast<const char *>(layout) + 0x20, sizeof(index));
-  auto vm = *reinterpret_cast<const uintptr_t *>(m.addr(0x12950358));
+  auto vm = *reinterpret_cast<const uintptr_t *>(
+      m.addr(addresses.vm_context_pointer));
   if (!vm || index < 0 ||
-      uint32_t(index) >= *reinterpret_cast<uint32_t *>(vm + 0x410))
+      uint32_t(index) >=
+          *reinterpret_cast<uint32_t *>(vm + addresses.vm_context_count_offset))
     return 0;
-  auto table = *reinterpret_cast<const uintptr_t *const *>(vm + 0x408);
+  auto table = *reinterpret_cast<const uintptr_t *const *>(
+      vm + addresses.vm_context_table_offset);
   return table ? table[index] : 0;
 }
 void drain_managed_releases() {
@@ -1439,6 +1485,7 @@ int managed_pairs(lua_State *L) {
   return lua_error(L);
 }
 void open_live_read(lua_State *L, ReadFrame &f) {
+  if (!game_profile::has_managed_mod_features(f.main.build_id)) return;
   lua_pushlightuserdata(L, &f);
   lua_rawsetp(L, LUA_REGISTRYINDEX, &frame_key);
   lua_newtable(L);

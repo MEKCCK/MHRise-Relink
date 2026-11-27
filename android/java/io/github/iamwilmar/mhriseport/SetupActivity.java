@@ -50,6 +50,8 @@ import java.util.function.Supplier;
 public final class SetupActivity extends Activity {
 
     private static final String GAME_FILE = "game_folder.txt", DATA_FILE = "carpeta.txt";
+    private static final String ACTIVE_PROFILE_FILE = "active_profile.txt";
+    private static final String MODS_DIRECTORY_FILE = "mods_directory.txt";
 
     private static final int WINE = 0xFF26120E, PANEL = 0xFF1A0C09, ROW = 0xFF2C1614, LIT = 0xFF4A2A18;
     private static final int BRONZE = 0xFF3E2616, EDGE = SettingsMenu.EDGE, GOLD = SettingsMenu.GOLD;
@@ -61,6 +63,8 @@ public final class SetupActivity extends Activity {
     private boolean shown, waitingAccess;
     private boolean chinese;
     private DumpScanner.Result found;  // the game files of the game folder, once scanned
+    private Game.Profile activeProfile = Game.US_1601;
+    private boolean profileLoaded;
 
     private LinearLayout body, buttons;
     private TextView status;
@@ -82,14 +86,12 @@ public final class SetupActivity extends Activity {
         }
         if (shown) return;  // coming back from the background doesn't change the screen
         shown = true;
-        File data = saved(DATA_FILE);
-        DumpScanner.Result saved = data != null ? DumpScanner.load(data) : null;
-        if (saved != null) {
-            found = saved;
-            // Both folders chosen and the files where they were: straight to the game, past this screen. It shows again
-            // if something is missing (below), if the game's settings panel asked for it ("Change folder" leaves the file
-            // elegir_carpeta in the data folder) or if the app is opened twice within 10 seconds, the way out when the
-            // game doesn't get as far as starting.
+        if (!profileLoaded) restoreProfileSelection();
+        File data = dataFolder(activeProfile);
+        DumpScanner.Result configured = data != null ? DumpScanner.load(data) : null;
+        if (configured != null && configured.profile == activeProfile) {
+            found = configured;
+            try { syncActivePointers(); } catch (IOException ignored) { }
             File ask = new File(data, "elegir_carpeta");
             File stamp = new File(getFilesDir(), "ultimo_arranque.txt");
             long last = 0;
@@ -100,7 +102,7 @@ public final class SetupActivity extends Activity {
             }
             long now = System.currentTimeMillis();
             boolean again = now >= last && now - last < 10000;
-            if (saved.ready() && !ask.exists() && !again) {
+            if (configured.ready() && !ask.exists() && !again) {
                 try {
                     Files.write(stamp.toPath(), Long.toString(now).getBytes());
                 } catch (IOException e) {
@@ -114,11 +116,64 @@ public final class SetupActivity extends Activity {
             showResult();
             return;
         }
-        File game = gameFolder();
+        File game = gameFolder(activeProfile);
         if (game != null && game.isDirectory()) scan(game);  // something moved since last time
         else if (waitingAccess) showBrowser(null, false);  // (back from the permission screen with it on)
         else showWelcome();
         waitingAccess = false;
+    }
+
+    private void restoreProfileSelection() {
+        Game.Profile selected = Game.byId(readText(ACTIVE_PROFILE_FILE));
+        File legacyData = saved(DATA_FILE);
+        DumpScanner.Result legacy = legacyData != null ? DumpScanner.load(legacyData) : null;
+        if (selected == null) selected = legacy != null ? legacy.profile : Game.US_1601;
+        activeProfile = selected;
+        profileLoaded = true;
+        try {
+            if (saved(profileDataFile(selected)) == null && legacy != null && legacy.profile == selected)
+                write(profileDataFile(selected), legacyData);
+            if (saved(profileGameFile(selected)) == null && legacy != null && legacy.profile == selected) {
+                File oldGame = saved(GAME_FILE);
+                write(profileGameFile(selected), oldGame != null ? oldGame : legacyData);
+            }
+            syncActivePointers();
+        } catch (IOException e) {
+            // Keep the legacy pointers usable; the setup page will report missing selections if needed.
+        }
+    }
+
+    private void chooseProfile() {
+        String[] choices = new String[Game.PROFILES.size()];
+        for (int i = 0; i < choices.length; i++) {
+            Game.Profile profile = Game.PROFILES.get(i);
+            choices[i] = profile.label(chinese) + (profileDataFolder(profile) != null ? "  ✓" : "");
+        }
+        new AlertDialog.Builder(this).setTitle(tr("Choose game version", "选择游戏版本"))
+                .setSingleChoiceItems(choices, Game.PROFILES.indexOf(activeProfile), (dialog, which) -> {
+                    dialog.dismiss();
+                    selectProfile(Game.PROFILES.get(which));
+                }).show();
+    }
+
+    private void selectProfile(Game.Profile profile) {
+        activeProfile = profile;
+        profileLoaded = true;
+        try {
+            syncActivePointers();
+        } catch (IOException e) {
+            showResult(() -> tr("Could not select this profile. ", "无法切换游戏版本。") + e.getMessage(), ALERT);
+            return;
+        }
+        File data = dataFolder(profile);
+        found = data != null ? DumpScanner.load(data) : null;
+        if (found != null && found.profile == profile) {
+            showResult();
+            return;
+        }
+        File game = gameFolder(profile);
+        if (game != null && game.isDirectory()) scan(game);
+        else showWelcome();
     }
 
     @Override
@@ -162,6 +217,7 @@ public final class SetupActivity extends Activity {
                    "请选择包含已提取的 ExeFS 和 RomFS 的文件夹。MHRise 会直接从这里读取游戏。"), this::showWelcome);
         gameGuide();
         Button pick = action(tr("Choose game folder", "选择游戏文件夹"), true, v -> showBrowser(null, false));
+        action(tr("Version: " + activeProfile.label(false), "版本：" + activeProfile.label(true)), false, v -> chooseProfile());
         action(tr("GPU driver", "GPU 驱动"), false, v -> startActivity(new Intent(this, DriverActivity.class)));
         action(tr("Exit", "退出"), false, v -> finish());
         pick.requestFocus();
@@ -177,18 +233,18 @@ public final class SetupActivity extends Activity {
             "│    main, main.npdm",
             "│    rtld, sdk, subsdk0",
             "├─ romfs",
-            "│    " + Game.ROMFS_MARKER,
-            "│    … " + Game.UPDATE_MARKER,
+            "│    " + activeProfile.romfsMarker,
+            "│    … " + activeProfile.updateMarker,
             tr("└─ DLC (optional)", "└─ DLC（可选）"),
             tr("     <title ID>/romfs", "     <标题 ID>/romfs"),
         }, 0, 1, 4, 7));
-        LinearLayout right = column(cols, tr("GAME VERSION " + Game.VERSION, "游戏版本 " + Game.VERSION));
-        right.addView(notes(tr("Use the ExeFS from this update and the base RomFS with the update applied.\n\n"
-                        + "Setup searches the folder you choose and its subfolders. Keep each DLC’s title ID in its folder name.\n\n"
-                        + "Next, choose a writable folder for saves and settings.",
-                "请使用此版本的 ExeFS，以及已合并此更新的完整 RomFS。\n\n"
-                        + "程序会检查所选文件夹及其子文件夹。若有 DLC，请保留文件夹名称中的标题 ID。\n\n"
-                        + "下一步将选择可写入的数据文件夹，用于存放存档和设置。")));
+        LinearLayout right = column(cols, tr("SUPPORTED VERSIONS", "支持的游戏版本"));
+        right.addView(notes(tr("US 16.0.1 — " + Game.US_1601.updateMarker + "\n"
+                        + "Japan 16.0.2 — " + Game.JP_1602.updateMarker + "\n\n"
+                        + "The launcher detects the exact ExeFS build and checks its matching RomFS update. Each version keeps its own data folder and save. JP enables only the instruction-checked 60 FPS clock; other JP-specific address features remain disabled.",
+                "美版 16.0.1 — " + Game.US_1601.updateMarker + "\n"
+                        + "日版 16.0.2 — " + Game.JP_1602.updateMarker + "\n\n"
+                        + "启动器会识别 ExeFS 构建并核对对应 RomFS 更新。两个版本使用独立数据文件夹和存档。日版仅启用经过指令校验的 60 FPS 游戏时钟；其他专属地址功能仍关闭。")));
     }
 
     // ---- the folder browser ---------------------------------------------------------------------------------------------
@@ -258,24 +314,41 @@ public final class SetupActivity extends Activity {
     // ---- the game folder ------------------------------------------------------------------------------------------------
 
     private void scan(File dir) {
+        Game.Profile preferred = activeProfile;
         showBusy(tr("CHECKING GAME FILES…", "正在检查游戏文件…"), dir.getPath());
         new Thread(() -> {
-            DumpScanner.Result r = DumpScanner.scan(dir);
+            DumpScanner.Result r = DumpScanner.scan(dir, preferred);
             String error = null;
-            File data = saved(DATA_FILE);
-            if (r.ready()) {
+            File data = null;
+            if (r.profile != null) {
                 try {
+                    if (r.ready()) write(profileGameFile(r.profile), dir);
+                    data = profileDataFolder(r.profile);
+                    if (data != null && data.isDirectory()) {
+                        DumpScanner.Result configured = DumpScanner.load(data);
+                        if (dataUsedByOtherProfile(data, r.profile)
+                                || (configured != null && configured.profile != r.profile)) {
+                            data = null;
+                        } else if (r.ready()) {
+                            DumpScanner.writePaths(data, r);
+                            write(profileDataFile(r.profile), data);
+                        }
+                    }
+                    write(ACTIVE_PROFILE_FILE, r.profile.id);
                     write(GAME_FILE, dir);
-                    // (an install from before kept everything in the game folder: that stays its data folder)
-                    if (data != null && data.isDirectory()) DumpScanner.writePaths(data, r);
+                    write(DATA_FILE, data);
                 } catch (IOException e) {
                     error = e.toString();
                 }
             }
-            String failure = error;
+            final String failure = error;
+            final File selectedData = data;
             runOnUiThread(() -> {
+                if (r.profile != null) activeProfile = r.profile;
+                profileLoaded = true;
                 found = r;
-                if (r.ready() && failure == null && (data == null || !data.isDirectory())) {
+                if (r.ready() && failure == null && (selectedData == null || !selectedData.isDirectory())) {
+                    try { syncActivePointers(); } catch (IOException ignored) { }
                     askDataFolder(dir);
                     return;
                 }
@@ -314,7 +387,7 @@ public final class SetupActivity extends Activity {
     // ---- the data folder ------------------------------------------------------------------------------------------------
 
     private void useDataFolder(File dir) {
-        File old = saved(DATA_FILE);
+        File old = dataFolder(activeProfile);
         if (old != null && (sameFolder(old, dir) || !old.isDirectory())) old = null;
         showBusy(old != null ? tr("COPYING SAVES…", "正在复制存档…") : tr("SETTING UP…", "正在设置…"), dir.getPath());
         final File from = old;
@@ -323,16 +396,27 @@ public final class SetupActivity extends Activity {
             String error = null;
             Supplier<String> note = null;
             try {
-                if (r == null || !r.ready()) throw new IOException(tr("Choose a valid game folder first.", "请先选择有效的游戏文件夹。"));
+                if (r == null || !r.ready() || r.profile != activeProfile)
+                    throw new IOException(tr("Choose a valid game folder first.", "请先选择有效的游戏文件夹。"));
+                if (dataUsedByOtherProfile(dir, r.profile))
+                    throw new IOException(tr("This folder is already used by another game version. Choose a separate data folder.",
+                            "此文件夹已用于另一个游戏版本，请为当前版本选择独立的数据文件夹。"));
+                DumpScanner.Result configured = DumpScanner.load(dir);
+                if (configured != null && configured.profile != r.profile)
+                    throw new IOException(tr("This folder contains another version's routes and saves. Choose a separate folder.",
+                            "此文件夹中已有另一个版本的路径配置和存档，请选择独立文件夹。"));
                 if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException(tr("Could not create the folder.", "无法创建文件夹。"));
                 if (from != null) note = copyPortFiles(from, dir, r);
                 DumpScanner.writePaths(dir, r);
+                write(profileDataFile(r.profile), dir);
+                write(ACTIVE_PROFILE_FILE, r.profile.id);
+                write(GAME_FILE, gameFolder(r.profile));
                 write(DATA_FILE, dir);
             } catch (IOException e) {
                 error = e.toString();
             }
-            String failure = error;
-            Supplier<String> done = note;
+            final String failure = error;
+            final Supplier<String> done = note;
             runOnUiThread(() -> {
                 if (failure != null) showResult(() -> tr("Could not use ", "无法使用文件夹 ") + dir + " — " + failure, ALERT);
                 else showResult(done, GOLD);
@@ -396,22 +480,29 @@ public final class SetupActivity extends Activity {
         inBrowser = false;
         browsing = null;
         DumpScanner.Result r = found != null ? found : new DumpScanner.Result();
-        File game = gameFolder(), data = saved(DATA_FILE);
-        boolean dataOk = data != null && data.isDirectory();
-        boolean ready = r.ready() && dataOk;
+        File game = gameFolder(activeProfile), data = dataFolder(activeProfile);
+        DumpScanner.Result configured = data != null ? DumpScanner.load(data) : null;
+        boolean dataOk = data != null && data.isDirectory() && configured != null && configured.profile == activeProfile;
+        boolean ready = r.ready() && r.profile == activeProfile && dataOk;
         page(Game.NAME.toUpperCase(java.util.Locale.ROOT),
-                ready ? tr("Ready to start.", "可以启动游戏。") : tr("Check the items marked below.", "请检查下方标记的项目。"),
+                ready ? tr("Ready to start with " + activeProfile.englishName + ".", "已就绪，可启动" + activeProfile.chineseName + "。")
+                      : tr("Check the items marked below.", "请检查下方标记的项目。"),
                 () -> showResult(message, color));
         LinearLayout cols = columns();
 
         LinearLayout left = panel(cols, tr("GAME FOLDER", "游戏文件夹"));
         left.addView(pathLine(game != null ? game.getPath() : tr("None selected", "尚未选择")));
-        left.addView(check(r.exefs != null, r.exefs != null ? tr("Game version ", "游戏版本 ") + Game.VERSION
+        left.addView(check(r.profile == activeProfile, r.profile != null
+                ? tr("Game version " + r.profile.englishName, "游戏版本 " + r.profile.chineseName)
                 : r.exefsProblem != null ? r.exefsProblem.text(chinese)
                 : tr("ExeFS not found. Look for the folder with main and main.npdm.", "未找到 ExeFS。请检查是否包含 main 和 main.npdm。")));
-        left.addView(check(r.romfs != null, r.romfs != null ? tr("Game RomFS", "游戏 RomFS")
-                : r.romfsProblem != null ? r.romfsProblem.text(chinese) : tr("RomFS not found.", "未找到 RomFS。")));
-        if (Game.DLC_MARKER != null) {
+        left.addView(check(r.profile == activeProfile && r.romfs != null, r.profile == activeProfile && r.romfs != null
+                ? tr("Game RomFS", "游戏 RomFS")
+                : r.romfsProblem != null ? r.romfsProblem.text(chinese) : tr("RomFS not found.", "未找到 RomFS.")));
+        if (r.profile != null && !r.profile.addressFeaturesVerified)
+            left.addView(line(tr("· Version-specific address options remain disabled until verified.",
+                    "· 此版本的专属内存偏移功能尚未验证，已安全关闭。"), DIM));
+        if (r.profile != null) {
             left.addView(r.dlc.isEmpty() ? line(tr("·  No DLC (optional)", "·  未找到 DLC（可选）"), DIM)
                     : check(true, r.dlc.size() + tr(" DLC", " 个 DLC")));
             if (r.unknownDlc > 0)
@@ -428,44 +519,49 @@ public final class SetupActivity extends Activity {
             right.addView(line(new File(data, "save").isDirectory() ? tr("·  Has saves", "·  已有存档")
                     : tr("·  No saves yet", "·  暂无存档"), DIM));
         } else {
-            right.addView(check(false, tr("Choose a folder for saves.", "请选择存档的存放位置。")));
+            right.addView(check(false, tr("Choose a separate data folder for this version.", "请为此版本选择独立的数据文件夹。")));
         }
 
         Button first = null;
         if (ready) first = action(tr("Start game", "启动游戏"), true, v -> startGame());
-        Button changeGame = action(r.ready() ? tr("Game folder", "游戏文件夹") : tr("Choose game folder", "选择游戏文件夹"), !r.ready(),
-                v -> showBrowser(game != null && game.isDirectory() ? game : null, false));
-        if (first == null && !r.ready()) first = changeGame;
-        if (r.ready()) {
+        Button changeGame = action(r.profile != null ? tr("Game folder", "游戏文件夹") : tr("Choose game folder", "选择游戏文件夹"),
+                !ready, v -> showBrowser(game != null && game.isDirectory() ? game : null, false));
+        if (first == null) first = changeGame;
+        if (r.profile != null) {
             Button changeData = action(dataOk ? tr("Data folder", "数据文件夹") : tr("Choose data folder", "选择数据文件夹"), !dataOk,
                     v -> showBrowser(dataOk ? data : null, true));
-            if (first == null) first = changeData;
+            if (!ready) first = changeData;
         }
+        action(tr("Version: " + activeProfile.label(false), "版本：" + activeProfile.label(true)), false, v -> chooseProfile());
         action(tr("GPU driver", "GPU 驱动"), false, v -> startActivity(new Intent(this, DriverActivity.class)));
         if (message != null) say(message.get(), color);
         first.requestFocus();
     }
 
     private void startGame() {
-        File data = saved(DATA_FILE);
-        if (data != null) {
-            String migration = "scissoredClears:" + data.getAbsolutePath();
-            SharedPreferences prefs = getPreferences(MODE_PRIVATE);
-            if (!prefs.getBoolean(migration, false)) {
-                if (!new Ini(data).removeSystemMemoryOverride()) {
-                    showResult(() -> tr("Could not update TU_DEBUG in ", "无法更新 TU_DEBUG，文件为 ") + new File(data, Ini.NAME), ALERT);
-                    return;
-                }
-                prefs.edit().putBoolean(migration, true).apply();
-            }
-            try {
-                ModFiles.prepareForLaunch(data);
-            } catch (IOException e) {
-                showResult();
-                android.widget.Toast.makeText(this, tr("Could not prepare PC mod patches: ", "无法准备 PC MOD 补丁：") + e.getMessage(),
-                        android.widget.Toast.LENGTH_LONG).show();
+        File data = dataFolder(activeProfile);
+        if (data == null || found == null || !found.ready() || found.profile != activeProfile) {
+            showResult();
+            return;
+        }
+        String migration = "scissoredClears:" + data.getAbsolutePath();
+        SharedPreferences prefs = getPreferences(MODE_PRIVATE);
+        if (!prefs.getBoolean(migration, false)) {
+            if (!new Ini(data).removeSystemMemoryOverride()) {
+                showResult(() -> tr("Could not update TU_DEBUG in ", "无法更新 TU_DEBUG，文件为 ") + new File(data, Ini.NAME), ALERT);
                 return;
             }
+            prefs.edit().putBoolean(migration, true).apply();
+        }
+        try {
+            DumpScanner.writePaths(data, found);
+            syncActivePointers();
+            ModFiles.prepareForLaunch(data);
+        } catch (IOException e) {
+            showResult();
+            android.widget.Toast.makeText(this, tr("Could not prepare PC mod patches: ", "无法准备 PC MOD 补丁：") + e.getMessage(),
+                    android.widget.Toast.LENGTH_LONG).show();
+            return;
         }
         startActivity(new Intent(this, GameActivity.class));
         overridePendingTransition(0, 0);
@@ -475,22 +571,83 @@ public final class SetupActivity extends Activity {
     // ---- files/ ---------------------------------------------------------------------------------------------------------
 
     private File saved(String name) {
+        String path = readText(name);
+        return path == null ? null : new File(path);
+    }
+
+    private String profileGameFile(Game.Profile profile) {
+        return "game_folder_" + profile.id + ".txt";
+    }
+
+    private String profileDataFile(Game.Profile profile) {
+        return "data_folder_" + profile.id + ".txt";
+    }
+
+    private File gameFolder(Game.Profile profile) {
+        File game = saved(profileGameFile(profile));
+        if (game != null) return game;
+        if (profile == Game.US_1601) {
+            File legacyData = saved(DATA_FILE);
+            DumpScanner.Result legacy = legacyData != null ? DumpScanner.load(legacyData) : null;
+            if (legacy == null || legacy.profile == profile) {
+                File oldGame = saved(GAME_FILE);
+                if (oldGame != null) return oldGame;
+                return legacyData;
+            }
+        }
+        return null;
+    }
+
+    private File profileDataFolder(Game.Profile profile) {
+        File data = saved(profileDataFile(profile));
+        if (data != null) return data;
+        if (profile != Game.US_1601) return null;
+        File legacyData = saved(DATA_FILE);
+        if (legacyData == null || dataUsedByOtherProfile(legacyData, profile)) return null;
+        DumpScanner.Result legacy = DumpScanner.load(legacyData);
+        return legacy == null || legacy.profile == profile ? legacyData : null;
+    }
+
+    private File dataFolder(Game.Profile profile) {
+        return profileDataFolder(profile);
+    }
+
+    private boolean dataUsedByOtherProfile(File data, Game.Profile profile) {
+        for (Game.Profile other : Game.PROFILES) {
+            if (other == profile) continue;
+            File used = saved(profileDataFile(other));
+            if (used != null && sameFolder(used, data)) return true;
+        }
+        return false;
+    }
+
+    private void syncActivePointers() throws IOException {
+        File data = dataFolder(activeProfile);
+        File mods = ModFiles.selectProfileRoot(data);
+        ModFiles.setSharedRoot(mods);
+        write(MODS_DIRECTORY_FILE, mods);
+        write(ACTIVE_PROFILE_FILE, activeProfile.id);
+        write(GAME_FILE, gameFolder(activeProfile));
+        write(DATA_FILE, data);
+    }
+
+    private String readText(String name) {
         try {
-            String path = new String(Files.readAllBytes(new File(getFilesDir(), name).toPath())).trim();
-            return path.isEmpty() ? null : new File(path);
+            String value = new String(Files.readAllBytes(new File(getFilesDir(), name).toPath())).trim();
+            return value.isEmpty() ? null : value;
         } catch (IOException e) {
             return null;
         }
     }
 
-    private File gameFolder() {
-        File game = saved(GAME_FILE);
-        return game != null ? game : saved(DATA_FILE);
+    private void write(String name, File dir) throws IOException {
+        write(name, dir == null ? "" : dir.getPath());
     }
 
-    private void write(String name, File dir) throws IOException {
+    private void write(String name, String value) throws IOException {
         try (FileWriter w = new FileWriter(new File(getFilesDir(), name))) {
-            w.write(dir.getPath() + "\n");
+            w.write(value);
+            w.write("\n");
         }
     }
 

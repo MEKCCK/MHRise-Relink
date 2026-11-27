@@ -25,6 +25,8 @@ import io.github.iamwilmar.mhriseport.Controls.Ctl;
 final class TouchPad extends View {
     interface Host {
         void send(long buttons, int sticksOn, float lx, float ly, float rx, float ry);
+        int gameTouchState();
+        void targetLock(int action);
         void touchPoint(int action, float x, float y, long timeNs, int width, int height);
         boolean modTouch(int action, int id, float screenX, float screenY);
         void tick();       // la vibración de un botón pulsado
@@ -178,6 +180,8 @@ final class TouchPad extends View {
         int dirs;         // la cruceta: los brazos
         float dx, dy;     // en edición: la distancia del dedo al centro del control
         boolean camera;   // a swipe on the game: it moves the right stick
+        boolean itemBar;
+        boolean menu;
         float lastX, lastY;
         long lastT;
     }
@@ -190,6 +194,44 @@ final class TouchPad extends View {
     };
     private final Finger[] fingers = new Finger[MAX_FINGERS];
     private long pulse;  // L3 / R3 de un toque corto en un stick, unos instantes
+    private final RiseButtonPulse itemBarInput = new RiseButtonPulse();
+    private final RiseButtonPulse menuInput = new RiseButtonPulse();
+    private final RiseItemBarTouch itemBarTouch = new RiseItemBarTouch();
+    private final RiseMenuTouch menuTouch = new RiseMenuTouch();
+    private final RiseAutoZr autoZr = new RiseAutoZr();
+    private final RiseTargetLock targetLock = new RiseTargetLock();
+    private int gameState = RiseGameState.MENU;
+    private boolean inputActive = true;
+    private final Runnable assistPoll = () -> {
+        pollGameState();
+        update();
+    };
+
+    void setInputActive(boolean active) {
+        inputActive = active;
+        removeCallbacks(assistPoll);
+        if (active) post(assistPoll);
+        else releaseAll();
+    }
+
+    private void pollGameState() {
+        int next = host.gameTouchState();
+        if (((next ^ gameState) & (RiseGameState.MENU | RiseGameState.HUNT_HUD)) != 0) {
+            itemBarInput.cancel();
+            menuInput.cancel();
+            itemBarTouch.cancel();
+            menuTouch.cancel();
+            for (Finger f : fingers) {
+                if (f.id < 0 || f.ctl != null || f.modWindow) continue;
+                if (f.hud) host.touchPoint(MotionEvent.ACTION_CANCEL, f.x, f.y,
+                        SystemClock.uptimeMillis() * 1_000_000L, getWidth(), getHeight());
+                if (f.camera) rx = ry = 0;
+                f.id = -1;
+                f.hud = f.menu = f.itemBar = f.camera = false;
+            }
+        }
+        gameState = next;
+    }
     private final boolean[] latched = new boolean[Ctl.values().length];  // tap to hold: pressed until tapped again
     private float lx, ly, rx, ry;
     private int sticksOn;
@@ -272,7 +314,8 @@ final class TouchPad extends View {
     }
 
     private static boolean isButton(Ctl c) {
-        return c != null && c != Ctl.LSTICK && c != Ctl.RSTICK && c != Ctl.MENU && c != Ctl.MOD;
+        return c != null && c != Ctl.LSTICK && c != Ctl.RSTICK && c != Ctl.MENU && c != Ctl.MOD
+                && c != Ctl.AUTO_ZR && c != Ctl.TARGET_LOCK;
     }
 
     // ---- los dedos ----------------------------------------------------------------------------------------------------
@@ -286,7 +329,7 @@ final class TouchPad extends View {
         return null;
     }
     private boolean hudTaken() {
-        for (Finger f : fingers) if (f.id >= 0 && f.hud) return true;
+        for (Finger f : fingers) if (f.id >= 0 && (f.hud || f.itemBar || f.menu || f.camera)) return true;
         return false;
     }
 
@@ -294,11 +337,13 @@ final class TouchPad extends View {
     @Override
     public boolean onTouchEvent(MotionEvent e) {
         int action = e.getActionMasked();
+        if (action == MotionEvent.ACTION_CANCEL) { releaseAll(); return true; }
         int index = e.getActionIndex();
         long timeNs = e.getEventTime() * 1_000_000L;
         switch (action) {
             case MotionEvent.ACTION_DOWN:
             case MotionEvent.ACTION_POINTER_DOWN: {
+                pollGameState();
                 Finger f = free();
                 if (f == null) break;
                 f.id = e.getPointerId(index);
@@ -309,6 +354,8 @@ final class TouchPad extends View {
                 f.mask = 0;
                 f.dirs = 0;
                 f.hud = false;
+                f.itemBar = false;
+                f.menu = false;
                 f.modWindow = !editing && host.modTouch(MotionEvent.ACTION_DOWN, f.id,
                         e.getRawX(index), e.getRawY(index));
                 if (f.modWindow) {
@@ -327,7 +374,13 @@ final class TouchPad extends View {
                         f.dy = cy(f.ctl) - f.y;
                     }
                 } else if (f.ctl == null) {
-                    if (!hudTaken()) {  // (el panel del HUD sigue un dedo: el primero que no es de un control)
+                    if (!hudTaken() && cfg.menuSwipe && (gameState & RiseGameState.MENU) != 0
+                            && menuTouch.down(f.id, f.x, f.y, getHeight())) {
+                        f.menu = true;
+                    } else if (!hudTaken() && cfg.itemBarTouch && (gameState & RiseGameState.HUNT_HUD) != 0
+                            && itemBarTouch.down(f.id, f.x, f.y, getWidth(), getHeight(), e.getEventTime())) {
+                        f.itemBar = true;
+                    } else if (!hudTaken()) {  // (el panel del HUD sigue un dedo: el primero que no es de un control)
                         f.hud = true;
                         host.touchPoint(MotionEvent.ACTION_DOWN, f.x, f.y, timeNs, getWidth(), getHeight());
                     }
@@ -347,7 +400,19 @@ final class TouchPad extends View {
                     f.x = e.getX(i);
                     f.y = e.getY(i);
                     if (Math.hypot(f.x - f.x0, f.y - f.y0) > getHeight() * 0.025f) f.moved = true;
-                    if (editing) {
+                    if (f.menu) {
+                        menuInput.add(menuTouch.move(f.id, f.x, f.y), e.getEventTime());
+                    } else if (f.itemBar) {
+                        long buttons = itemBarTouch.move(f.id, f.x, f.y);
+                        if (buttons == RiseItemBarTouch.PASS_THROUGH) {
+                            f.itemBar = false;
+                            f.hud = true;
+                            host.touchPoint(MotionEvent.ACTION_DOWN, f.x0, f.y0, timeNs, getWidth(), getHeight());
+                            host.touchPoint(MotionEvent.ACTION_MOVE, f.x, f.y, timeNs, getWidth(), getHeight());
+                        } else if (buttons != 0) {
+                            pulseItemBar(buttons);
+                        }
+                    } else if (editing) {
                         if (f.ctl != null) {
                             float[] p = cfg.place[f.ctl.ordinal()];
                             float px = f.x + f.dx, py = f.y + f.dy;
@@ -361,7 +426,8 @@ final class TouchPad extends View {
                         }
                     } else if (f.camera) {
                         swipe(f, e.getEventTime());
-                    } else if (f.ctl == null && cfg.cameraSwipe && f.moved) {
+                    } else if (f.ctl == null && cfg.cameraSwipe && f.moved
+                            && (gameState & RiseGameState.HUNT_HUD) != 0) {
                         // (from touch to camera: the game gets its touch cancelled)
                         if (f.hud) host.touchPoint(MotionEvent.ACTION_CANCEL, f.x, f.y, timeNs, getWidth(), getHeight());
                         f.hud = false;
@@ -389,6 +455,22 @@ final class TouchPad extends View {
                         host.modTouch(all ? MotionEvent.ACTION_CANCEL : MotionEvent.ACTION_UP, f.id,
                                 e.getRawX(i), e.getRawY(i));
                         f.modWindow = false;
+                    } else if (f.menu) {
+                        menuTouch.up(f.id);
+                        f.menu = false;
+                    } else if (f.itemBar) {
+                        if (all) {
+                            itemBarTouch.cancel(f.id);
+                        } else {
+                            long buttons = itemBarTouch.up(f.id, e.getX(i), e.getY(i), e.getEventTime());
+                            if (buttons == RiseItemBarTouch.PASS_THROUGH) {
+                                host.touchPoint(MotionEvent.ACTION_DOWN, f.x0, f.y0, timeNs, getWidth(), getHeight());
+                                host.touchPoint(MotionEvent.ACTION_UP, e.getX(i), e.getY(i), timeNs, getWidth(), getHeight());
+                            } else {
+                                pulseItemBar(buttons);
+                            }
+                        }
+                        f.itemBar = false;
                     } else if (f.hud) {
                         host.touchPoint(all ? MotionEvent.ACTION_CANCEL : MotionEvent.ACTION_UP, e.getX(i), e.getY(i), timeNs,
                                 getWidth(), getHeight());
@@ -403,6 +485,8 @@ final class TouchPad extends View {
                     f.id = -1;
                     f.ctl = null;
                     f.hud = false;
+                    f.itemBar = false;
+                    f.menu = false;
                 }
                 break;
             }
@@ -442,7 +526,7 @@ final class TouchPad extends View {
             if (f.dirs != 0 && f.dirs != was) host.tick();
             return;
         }
-        if (c == Ctl.MENU || c == Ctl.MOD) return;  // (al soltarlo)
+        if (c == Ctl.MENU || c == Ctl.MOD || c == Ctl.AUTO_ZR || c == Ctl.TARGET_LOCK) return;
         if (cfg.hold[c.ordinal()]) {  // (tap to hold: each new touch flips it; the finger itself presses nothing)
             f.mask = 0;
             if (first) {
@@ -479,6 +563,15 @@ final class TouchPad extends View {
 
     private void release(Finger f, boolean lifted) {
         Ctl c = f.ctl;
+        if (c == Ctl.AUTO_ZR && lifted && !f.moved) {
+            RiseAutoZrSwitch.toggle(cfg);
+            host.tick();
+            invalidate();
+        }
+        if (c == Ctl.TARGET_LOCK) {
+            int action = targetLock.release(lifted, f.moved, SystemClock.uptimeMillis() - f.down);
+            if (action != 0) { host.targetLock(action); host.tick(); }
+        }
         if (c == Ctl.MENU && lifted && !f.moved) host.openMenu();
         if (c == Ctl.MOD && lifted && !f.moved) {
             host.tick();
@@ -548,6 +641,13 @@ final class TouchPad extends View {
             default: return 8 | 1;
         }
     }
+    private void pulseItemBar(long buttons) {
+        if (buttons == 0) return;
+        itemBarInput.add(buttons, SystemClock.uptimeMillis());
+        host.tick();
+        update();
+    }
+
     private static long dirMask(int dirs) {
         long m = 0;
         if ((dirs & 1) != 0) m |= Controls.UP;
@@ -563,7 +663,8 @@ final class TouchPad extends View {
     }
 
     private void update(boolean moving) {
-        long buttons = pulse;
+        long now = SystemClock.uptimeMillis();
+        long buttons = pulse | itemBarInput.buttons(now) | menuInput.buttons(now);
         if (!editing)
             for (Ctl c : Ctl.values())
                 if (latched[c.ordinal()] && cfg.hold[c.ordinal()] && active(c)) buttons |= cfg.buttons(c);
@@ -578,11 +679,16 @@ final class TouchPad extends View {
             if (f.id >= 0 && f.camera && !editing) on |= 2;
         if (on == 0 && (rx != 0 || ry != 0)) on |= 2;  // (the last swipe's stick going back to the middle)
         sticksOn = on;
+        buttons |= autoZr.buttons(inputActive && !editing && cfg.autoZr,
+                (gameState & RiseGameState.CAN_RUN) != 0, (on & 1) != 0, lx, ly, buttons);
         if (buttons != lastButtons || on != 0 || lastSticks != on) {
             host.send(buttons, on, lx, -ly, rx, -ry);  // (al juego, hacia arriba positivo)
             lastButtons = buttons;
             lastSticks = on;
         }
+        removeCallbacks(assistPoll);
+        if (inputActive && isAttachedToWindow())
+            postDelayed(assistPoll, itemBarInput.active() || menuInput.active() ? 16 : 50);
         if (editing) invalidate();
         else if (moving && animateControls) {
             if (!animationFramePending) {
@@ -619,7 +725,8 @@ final class TouchPad extends View {
             boolean left = ctl == Ctl.LSTICK, right = ctl == Ctl.RSTICK;
             long clickBit = left || ctl == Ctl.L3 ? Controls.LSTICK : right || ctl == Ctl.R3 ? Controls.RSTICK : 0;
             boolean down = live && !left && !right && ctl != Ctl.DPAD &&
-                    (pressed(ctl) || (latched[k] && cfg.hold[k]));
+                    (pressed(ctl) || (latched[k] && cfg.hold[k]) || (ctl == Ctl.AUTO_ZR && cfg.autoZr)
+                            || (ctl == Ctl.TARGET_LOCK && (gameState & RiseGameState.TARGET_LOCKED) != 0));
             boolean held = live && ((left && (sticksOn & 1) != 0) || (right && (sticksOn & 2) != 0));
             int dirs = live && ctl == Ctl.DPAD ? dpadHeld() : 0;
             float x = live && left ? lx : live && right ? rx : 0;
@@ -652,7 +759,15 @@ final class TouchPad extends View {
         dirtyGlyphs = -1L;
     }
 
+    @Override protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        if (inputActive) post(assistPoll);
+    }
+
     @Override protected void onDetachedFromWindow() {
+        inputActive = false;
+        releaseAll();
+        removeCallbacks(assistPoll);
         Choreographer.getInstance().removeFrameCallback(animationFrame);
         animationFramePending = false;
         nextAnimationFrame = 0;
@@ -673,10 +788,18 @@ final class TouchPad extends View {
             f.id = -1;
             f.ctl = null;
             f.hud = false;
+            f.itemBar = false;
+            f.menu = false;
             f.camera = false;
             f.mask = 0;
         }
         removeCallbacks(cameraStop);
+        itemBarTouch.cancel();
+        menuTouch.cancel();
+        itemBarInput.cancel();
+        menuInput.cancel();
+        autoZr.reset();
+        host.targetLock(0);
         pulse = 0;
         java.util.Arrays.fill(latched, false);
         lx = ly = rx = ry = 0;
@@ -841,9 +964,10 @@ final class TouchPad extends View {
         Appearance state = artwork[k];
         boolean down = state.down;
         android.graphics.Bitmap picture = cfg.image[k] ? bitmap(ctl) : null;
-        if (ctl == Ctl.MOD) {  // (its own text, or the look it was given)
+        if (ctl == Ctl.MOD || ctl == Ctl.AUTO_ZR || ctl == Ctl.TARGET_LOCK) {
             glyphs.custom(c, x, y, r, cfg.shape[k] == 0 ? 1 : cfg.shape[k], cfg.icon[k],
-                    cfg.label[k] != null ? cfg.label[k] : "MOD", false, down, a, Controls.COLOR_FILLS[cfg.color[k]], picture,
+                    cfg.label[k] != null ? cfg.label[k] : ctl == Ctl.MOD ? "MOD" : Controls.label(ctl),
+                    false, down, a, Controls.COLOR_FILLS[cfg.color[k]], picture,
                     cfg.outline[k] / 100f, cfg.fit[k]);
             return;
         }

@@ -293,6 +293,10 @@ final class SettingsMenu {
     }
 
     private void buildGraphics() {
+        flag(tr("MHGU Vulkan display adaptation", "MHGU Vulkan 显示适配"),
+                tr("Use MHGU's NVN viewport and scissor rules adapted to Rise's Vulkan renderer. Independent of touch features.",
+                        "将 MHGU 的 NVN 视口、深度范围与裁剪边界规则适配到 Rise Vulkan 渲染器；独立于触控功能，可单独关闭。"),
+                "no_mhgu_display", true);
         header(tr("Effects", "特效"));
         flag(tr("Shadows", "阴影"),
                 tr("Those of the hunters, monsters and scenery. Off, the shadow maps aren't drawn: less work for a weak "
@@ -1045,6 +1049,23 @@ final class SettingsMenu {
                     cfg.cameraSwipe = v != 0;
                     build();  // (the camera warning at the end of the page)
                 });
+        toggle(tr("Auto ZR", "自动 ZR"),
+                tr("Run with a sheathed weapon at full left-stick travel. The Auto ZR button toggles this independently.",
+                        "收刀且左摇杆接近满推时自动按 ZR 跑步；屏幕 Auto ZR 按钮可独立开关。菜单、拔刀或操作其他动作键时停止。"),
+                () -> cfg.autoZr ? 1 : 0, v -> RiseAutoZrSwitch.set(cfg, v != 0));
+        toggle(tr("Menu swipe", "菜单滑动"),
+                tr("Drag vertically through menu rows or horizontally through columns. Hunt camera and item gestures are separate.",
+                        "在游戏菜单空白区域上下滑动选择条目，左右滑动切换列。独立于镜头和狩猎道具栏滑动。"),
+                () -> cfg.menuSwipe ? 1 : 0, v -> cfg.menuSwipe = v != 0);
+        action(tr("Monster lock button", "大型怪物锁定按键"),
+                tr("Tap Lock to select each target in the game's target list, then unlock. Hold it to unlock immediately.",
+                        "轻点 Lock 依次锁定游戏目标列表中的大型怪物，循环末尾解锁；长按可直接解锁。在编辑布局中移动或隐藏。"),
+                () -> { dialog.dismiss(); activity.startEditing(); });
+        toggle(tr("Hunt HUD item bar touch", "狩猎 HUD 物品栏触控"),
+                tr("In the lower-right area not covered by a virtual button: tap to use the selected item; swipe left for "
+                        + "L+A or right for L+Y to change it. Menu gestures take over automatically in menus.",
+                        "在右下方未被虚拟按键占用的区域：轻点使用当前道具，向左滑切换下一个、向右滑切换上一个。进入菜单后自动让给菜单滑动。"),
+                () -> cfg.itemBarTouch ? 1 : 0, v -> cfg.itemBarTouch = v != 0);
         number(tr("Swipe speed", "滑动速度"), tr("How far the camera turns for the same drag.", "相同拖动距离对应的镜头转动幅度。"), 25, 300, 25, " %", () -> cfg.swipeSpeed,
                 v -> cfg.swipeSpeed = v);
         number(tr("Stick dead zone", "摇杆死区"),

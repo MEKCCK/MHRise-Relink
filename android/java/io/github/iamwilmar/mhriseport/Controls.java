@@ -37,7 +37,7 @@ final class Controls {
     // Los controles en pantalla. Cada uno: dónde está su centro (fracción del ancho y del alto de la pantalla), su tamaño
     // (1: el suyo) y si se ve.
     enum Ctl {
-        LSTICK, RSTICK, DPAD, A, B, X, Y, L, R, ZL, ZR, MINUS, PLUS, L3, R3, MENU, MOD, COMBO1, COMBO2, COMBO3, COMBO4,
+        LSTICK, RSTICK, DPAD, A, B, X, Y, L, R, ZL, ZR, MINUS, PLUS, L3, R3, MENU, MOD, AUTO_ZR, TARGET_LOCK, COMBO1, COMBO2, COMBO3, COMBO4,
         COMBO5, COMBO6, COMBO7, COMBO8;
 
         boolean combo() { return ordinal() >= COMBO1.ordinal(); }
@@ -65,6 +65,8 @@ final class Controls {
         {0.585f, 0.90f, 1}, // R3
         {0.50f, 0.07f, 1}, // MENU
         {0.34f, 0.07f, 1}, // MOD (the MOD UI: only there with Lua scripts installed)
+        {0.20f, 0.25f, 0.8f}, // AUTO_ZR
+        {0.72f, 0.23f, 0.8f}, // TARGET_LOCK
         {0.69f, 0.36f, 1}, // COMBO1
         {0.69f, 0.56f, 1}, // COMBO2
         {0.62f, 0.36f, 1}, // COMBO3
@@ -100,6 +102,9 @@ final class Controls {
     boolean stickPress = true;  // un toque corto en un stick es L3 / R3
     boolean cameraSwipe = true; // dragging on the game (away from the controls) turns the camera
     int swipeSpeed = 100;       // %: how far the camera turns for a drag
+    boolean itemBarTouch = true; // the lower-right hunting HUD: tap to use, horizontal swipe to change items
+    boolean autoZr = false;
+    boolean menuSwipe = true;
     final float[][] place = new float[Ctl.values().length][3];
     final boolean[] shown = new boolean[Ctl.values().length];
     final int[] shape = new int[Ctl.values().length];  // SHAPES
@@ -174,6 +179,8 @@ final class Controls {
             case DPAD: return "D-pad";
             case MENU: return "Menu";
             case MOD: return "MOD UI";
+            case AUTO_ZR: return "Auto ZR";
+            case TARGET_LOCK: return "Lock";
             case MINUS: return "−";
             case PLUS: return "+";
             default:
@@ -191,6 +198,9 @@ final class Controls {
         stickPress = prefs.getBoolean("toque_stick", stickPress);
         cameraSwipe = prefs.getBoolean("camera_swipe", cameraSwipe);
         swipeSpeed = prefs.getInt("swipe_speed", swipeSpeed);
+        itemBarTouch = prefs.getBoolean("item_bar_touch", itemBarTouch);
+        autoZr = prefs.getBoolean("auto_zr", autoZr);
+        menuSwipe = prefs.getBoolean("menu_swipe", menuSwipe);
         padDeadzone = prefs.getInt("zona_mando", padDeadzone);
         trigger = prefs.getInt("gatillo", trigger);
         rightAxes = prefs.getInt("stick_derecho", rightAxes);
@@ -260,7 +270,9 @@ final class Controls {
         e.putBoolean("tactil", touchOn).putInt("opacidad", opacity).putInt("tamano", size).putInt("vibracion", vibration)
                 .putBoolean("deslizar", slide).putInt("zona_tactil", touchDeadzone).putBoolean("toque_stick", stickPress)
                 .putInt("zona_mando", padDeadzone).putInt("gatillo", trigger).putInt("stick_derecho", rightAxes)
-                .putBoolean("camera_swipe", cameraSwipe).putInt("swipe_speed", swipeSpeed).putBoolean("grid", grid)
+                .putBoolean("camera_swipe", cameraSwipe).putInt("swipe_speed", swipeSpeed)
+                .putBoolean("item_bar_touch", itemBarTouch).putBoolean("auto_zr", autoZr)
+                .putBoolean("menu_swipe", menuSwipe).putBoolean("grid", grid)
                 .putString("disposicion", layout.toString()).putInt("layout_version", 2);
         for (int i = 0; i < COMBOS; i++)
             e.putLong("combo" + i, combo[i]).putLong("combo_mando" + i, comboPad[i]).putInt("combo_key" + i, comboKey[i]);
@@ -300,7 +312,8 @@ final class Controls {
         org.json.JSONObject o = new org.json.JSONObject();
         o.put("format", "mhrise-touch-layout").put("version", 1);
         o.put("opacity", opacity).put("size", size).put("slide", slide).put("stickPress", stickPress)
-                .put("cameraSwipe", cameraSwipe).put("swipeSpeed", swipeSpeed).put("touchDeadzone", touchDeadzone);
+                .put("cameraSwipe", cameraSwipe).put("swipeSpeed", swipeSpeed).put("touchDeadzone", touchDeadzone)
+                .put("itemBarTouch", itemBarTouch).put("autoZr", autoZr).put("menuSwipe", menuSwipe);
         org.json.JSONObject controls = new org.json.JSONObject();
         for (Ctl c : Ctl.values()) {
             int k = c.ordinal();
@@ -336,6 +349,9 @@ final class Controls {
         cameraSwipe = o.optBoolean("cameraSwipe", cameraSwipe);
         swipeSpeed = clampInt(o.optInt("swipeSpeed", swipeSpeed), 25, 300);
         touchDeadzone = clampInt(o.optInt("touchDeadzone", touchDeadzone), 0, 50);
+        itemBarTouch = o.optBoolean("itemBarTouch", itemBarTouch);
+        autoZr = o.optBoolean("autoZr", autoZr);
+        menuSwipe = o.optBoolean("menuSwipe", menuSwipe);
         org.json.JSONObject controls = o.getJSONObject("controls");
         for (Ctl c : Ctl.values()) {
             org.json.JSONObject e = controls.optJSONObject(c.name());
@@ -385,7 +401,8 @@ final class Controls {
     // A button that presses something by itself: it can have an icon or a label, tap to hold, a copy (not the sticks,
     // the d-pad or the menu)
     static boolean isButton(Ctl c) {
-        return c != null && c != Ctl.LSTICK && c != Ctl.RSTICK && c != Ctl.DPAD && c != Ctl.MENU && c != Ctl.MOD;
+        return c != null && c != Ctl.LSTICK && c != Ctl.RSTICK && c != Ctl.DPAD && c != Ctl.MENU && c != Ctl.MOD
+                && c != Ctl.AUTO_ZR && c != Ctl.TARGET_LOCK;
     }
 
     static boolean isStick(Ctl c) { return c == Ctl.LSTICK || c == Ctl.RSTICK; }

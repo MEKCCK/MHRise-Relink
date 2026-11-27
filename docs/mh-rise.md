@@ -1,6 +1,6 @@
 # Monster Hunter Rise, as the port sees it
 
-Everything here is for **version 16.0.1** (`main` build ID `55d50ca1805e9c5bba508d601add852f255a32ba`). Addresses are
+Everything here is for **US profile version 16.0.1** (`main` build ID `55d50ca1805e9c5bba508d601add852f255a32ba`). This address map is not used by the JP 16.0.2 profile; its version-specific address features remain disabled until verified. Addresses are
 `main+offset`. Anything that patches or reads the game's code first checks the instructions it expects at those
 addresses, and leaves the game alone if they don't match.
 

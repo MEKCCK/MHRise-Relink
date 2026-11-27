@@ -767,6 +767,21 @@ void on_cmd(android_app* app, int32_t cmd) {
 }  // namespace
 
 // ---- los controles táctiles y el menú de controles (android/java: GameActivity, TouchPad, SettingsMenu) ----------
+#ifdef MHRISE_LUA_DEBUG
+#include "loader/rise_touch.h"
+#endif
+extern "C" JNIEXPORT jint JNICALL Java_io_github_iamwilmar_mhriseport_GameActivity_nativeTouchState(JNIEnv*, jclass) {
+#ifdef MHRISE_LUA_DEBUG
+    return rise_touch::state();
+#else
+    return 1;
+#endif
+}
+extern "C" JNIEXPORT void JNICALL Java_io_github_iamwilmar_mhriseport_GameActivity_nativeTargetLock(JNIEnv*, jclass, jint action) {
+#ifdef MHRISE_LUA_DEBUG
+    rise_touch::target(action);
+#endif
+}
 
 // Lo que tocan los dedos: los botones de la consola (bits de NpadButton), qué sticks lleva un dedo (bit 0 el izquierdo,
 // bit 1 el derecho) y dónde (de -1 a 1, y hacia arriba positivo).
@@ -1009,12 +1024,19 @@ void android_main(android_app* app) {
         if (fgets(line, sizeof line, f)) g_data.assign(line, strcspn(line, "\r\n"));
         fclose(f);
     }
+    std::string mod_root;
+    if (FILE* f = fopen((std::string(app->activity->internalDataPath) + "/mods_directory.txt").c_str(), "r")) {
+        char line[4096] = {};
+        if (fgets(line, sizeof line, f)) mod_root.assign(line, strcspn(line, "\r\n"));
+        fclose(f);
+    }
     if (g_data.empty()) {
         __android_log_print(ANDROID_LOG_ERROR, "NieR", "sin carpeta del juego: abre la app desde su icono");
         ANativeActivity_finish(app->activity);
         pump(app);
     }
     setenv("NIER_DATA", g_data.c_str(), 1);
+    if (!mod_root.empty()) setenv("NIER_MODS", mod_root.c_str(), 1);
     setenv("NIER_INTERNO", app->activity->internalDataPath, 1);  // files/ de la app: los drivers de GPU (nvn/driver.h)
     setenv("NIER_SETUP", "1", 1);  // la carpeta sale de la pantalla de inicio: el panel del HUD ofrece cambiarla
     setenv("NIER_TRAZA_DESDE", "94", 1);  // DEPURACIÓN: también vuelca los shaders de los draws trazados desde aquí
@@ -1040,6 +1062,8 @@ void android_main(android_app* app) {
         __android_log_print(ANDROID_LOG_ERROR, "NieR", "no puedo escribir %s: ¿falta el permiso de archivos?",
                             log.c_str());
     }
+    const std::string mods_root = mod_root.empty() ? g_data + "/mods" : mod_root;
+    printf("[mods] root: %s\n", mods_root.c_str());
     // Why the last run ended, as Android recorded it (GameActivity writes it before the game starts)
     if (FILE* f = fopen((g_data + "/last_exit.txt").c_str(), "r")) {
         char line[512];

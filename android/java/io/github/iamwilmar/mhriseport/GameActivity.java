@@ -31,6 +31,10 @@ public final class GameActivity extends NativeActivity implements TouchPad.Host 
     }
 
     static native void nativeTouch(long buttons, int sticksOn, float lx, float ly, float rx, float ry);
+    static native int nativeTouchState();
+    static native void nativeTargetLock(int action);
+    @Override public int gameTouchState() { return nativeTouchState(); }
+    @Override public void targetLock(int action) { nativeTargetLock(action); }
     static native void nativeTouchPoint(int action, float x, float y, long timeNs, int viewWidth, int viewHeight);
     static native void nativePad(float deadzone, float trigger, int rightAxes, long[] combos, long[] mapping);
     static native void nativeTextAnswer(int serial, String text);
@@ -150,6 +154,7 @@ public final class GameActivity extends NativeActivity implements TouchPad.Host 
     protected void onCreate(Bundle state) {
         noteLastExit();  // (before the game starts and opens its log)
         super.onCreate(state);
+        ModFiles.restoreSharedRoot(getFilesDir(), SettingsMenu.gameFolder(this));
         // Expand into the cutout (Settings → Display): the game's window over the strip beside the camera too
         File cutoutFolder = SettingsMenu.gameFolder(this);
         if (cutoutFolder != null && new Ini(cutoutFolder).on("cutout")) {
@@ -280,6 +285,7 @@ public final class GameActivity extends NativeActivity implements TouchPad.Host 
     @Override
     protected void onResume() {
         super.onResume();
+        if (pad != null) pad.setInputActive(true);
         resumed = true;
         RuntimeLifecycle.update(true, false);
         if (modUi != null) modUi.onResume();
@@ -290,7 +296,7 @@ public final class GameActivity extends NativeActivity implements TouchPad.Host 
     protected void onPause() {
         if (modUi != null) modUi.onPause();
         applyTurbo(false);
-        if (pad != null) pad.releaseAll();  // (un dedo que se queda en un botón al irse la app no lo deja pulsado)
+        if (pad != null) pad.setInputActive(false);
         if (controls != null) controls.saveNow();  // (the app may not come back: swiped away from recents, killed for memory)
         resumed = false;
         RuntimeLifecycle.update(false, false);

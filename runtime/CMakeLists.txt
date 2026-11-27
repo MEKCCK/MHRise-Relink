@@ -49,6 +49,7 @@ add_library(nnsdk SHARED
   src/nnsdk/nvn/count_check.cpp
   src/nnsdk/nvn/formats.cpp
   src/nnsdk/nvn/executor.cpp
+  src/nnsdk/nvn/mhgu_display.cpp
   src/nnsdk/nvn/pipeline_compiler.cpp
   src/nnsdk/nvn/driver_pipeline_cache.cpp
   src/nnsdk/nvn/gpu_memory.cpp
@@ -127,7 +128,7 @@ target_include_directories(nnsdk PRIVATE ${EXTERNAL}/volk)
 target_compile_definitions(nnsdk PRIVATE VK_NO_PROTOTYPES VK_USE_PLATFORM_ANDROID_KHR)
 target_link_libraries(nnsdk PRIVATE adrenotools android mediandk aaudio z dl)
 # FFmpeg (LGPL, solo el demuxer MP4; tools/build_ffmpeg.sh): respaldo cuando AMediaExtractor no encuentra pistas en un
-# vídeo. Sin esa carpeta se compila igual, sin el respaldo.
+# vídeo. Required for playable APKs on devices whose platform extractor returns no tracks.
 set(FFMPEG_DIR ${CMAKE_CURRENT_LIST_DIR}/../third_party/ffmpeg-android)
 if(EXISTS ${FFMPEG_DIR}/lib/libavformat.a)
   target_include_directories(nnsdk PRIVATE ${FFMPEG_DIR}/include)
@@ -135,7 +136,7 @@ if(EXISTS ${FFMPEG_DIR}/lib/libavformat.a)
   target_link_libraries(nnsdk PRIVATE ${FFMPEG_DIR}/lib/libavformat.a ${FFMPEG_DIR}/lib/libavcodec.a
                                       ${FFMPEG_DIR}/lib/libavutil.a m)
 else()
-  message(WARNING "third_party/ffmpeg-android not found: building without the FFmpeg video fallback (run tools/build_ffmpeg.sh)")
+  message(FATAL_ERROR "FFmpeg video fallback is required: run tools/build_ffmpeg.sh before building libnnsdk")
 endif()
 # Su libc++ estática no se exporta: el juego debe usar una sola copia de libc++abi (la del loader).
 target_link_options(nnsdk PRIVATE -Wl,--exclude-libs,ALL)
@@ -188,7 +189,7 @@ if(MHRISE_LUA_DEBUG)
   set_target_properties(rise_lua PROPERTIES POSITION_INDEPENDENT_CODE ON)
   target_include_directories(rise_lua PUBLIC "${lua54_SOURCE_DIR}/src")
   target_compile_definitions(loader_core PUBLIC MHRISE_LUA_DEBUG)
-  target_sources(loader_core PRIVATE src/loader/tdb_lua.cpp src/loader/lua_mod_hooks.cpp src/loader/live_read.cpp
+  target_sources(loader_core PRIVATE src/loader/tdb_lua.cpp src/loader/lua_mod_hooks.cpp src/loader/live_read.cpp src/loader/rise_touch.cpp
     src/loader/application_lua.cpp src/loader/lua_frame_gc.cpp src/loader/lua_values.cpp src/loader/mod_ui.cpp src/loader/lua_data.cpp
     src/loader/lua_native_hooks.cpp src/loader/lua_explorer.cpp src/loader/native_hook.cpp src/loader/native_hook.S)
   target_link_libraries(loader_core PUBLIC rise_lua rise_imgui_ui nlohmann_json::nlohmann_json log jnigraphics)  # (jnigraphics: d2d images)

@@ -52,6 +52,7 @@
 #include "nnsdk/nvn/count_check.h"
 #include "nnsdk/watch.h"
 #include "nnsdk/nvn/present_image.h"
+#include "nnsdk/nvn/mhgu_display.h"
 #include "nnsdk/nvn/texture_region.h"
 #include "nnsdk/nvn/hud.h"
 #include "nnsdk/nvn/lsfg/framegen.h"
@@ -1643,6 +1644,7 @@ private:
         bool ubwc = true;              // profundidad/stencil sin MUTABLE_FORMAT (compresión UBWC)
     };
     TilerOptions opt_;
+    bool mhgu_display_ = true;
     void read_flags();
     // Lo que se está reproduciendo en run() (cada run() con su número) y el comando en curso: la mirada adelante de
     // los pases recorre lo que queda.
@@ -3675,6 +3677,7 @@ bool Executor::run(const std::vector<const CommandList*>& lists) {
 }
 
 void Executor::read_flags() {
+    mhgu_display_ = !NVN_FLAG("no_mhgu_display");
     opt_.clear_diferido = !NVN_FLAG("no_deferred_clear");
     opt_.rt_igual = !NVN_FLAG("no_same_rt");
     opt_.barrera_perezosa = !NVN_FLAG("no_lazy_barrier");
@@ -8754,6 +8757,10 @@ void Executor::draw(const cmd::Draw& in) {
     ds.viewport.height = -ds.viewport.height;
     ds.scissor = st_.scissor_set ? st_.scissor : VkRect2D{{0, 0}, rp_extent_};
     if (!rp_area_full_) ds.scissor = intersect(ds.scissor, rp_area_);  // nada fuera del renderArea, pase lo que pase
+    if (mhgu_display_) {
+        ds.viewport = mhgu_display::viewport(st_.viewport);
+        ds.scissor = mhgu_display::scissor(ds.scissor, rp_extent_, rp_area_);
+    }
     memcpy(ds.blend, st_.blend_color, sizeof ds.blend);
     for (int f = 0; f < 2; f++)
         ds.ref[f] = st_.stencil_ref[f], ds.write_mask[f] = st_.stencil_mask[f], ds.compare_mask[f] = st_.stencil_value_mask[f];

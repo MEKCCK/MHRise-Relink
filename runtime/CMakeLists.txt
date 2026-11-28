@@ -50,6 +50,8 @@ add_library(nnsdk SHARED
   src/nnsdk/nvn/formats.cpp
   src/nnsdk/nvn/executor.cpp
   src/nnsdk/nvn/mhgu_display.cpp
+  src/nnsdk/nvn/sampler_compat.cpp
+  src/nnsdk/nvn/depth_bias_compat.cpp
   src/nnsdk/nvn/pipeline_compiler.cpp
   src/nnsdk/nvn/driver_pipeline_cache.cpp
   src/nnsdk/nvn/gpu_memory.cpp
@@ -189,7 +191,7 @@ if(MHRISE_LUA_DEBUG)
   set_target_properties(rise_lua PROPERTIES POSITION_INDEPENDENT_CODE ON)
   target_include_directories(rise_lua PUBLIC "${lua54_SOURCE_DIR}/src")
   target_compile_definitions(loader_core PUBLIC MHRISE_LUA_DEBUG)
-  target_sources(loader_core PRIVATE src/loader/tdb_lua.cpp src/loader/lua_mod_hooks.cpp src/loader/live_read.cpp src/loader/rise_touch.cpp
+  target_sources(loader_core PRIVATE src/loader/tdb_lua.cpp src/loader/lua_mod_hooks.cpp src/loader/live_read.cpp src/loader/rise_touch.cpp src/loader/rise_hud_layout.cpp src/loader/rise_menu_pointer.cpp
     src/loader/application_lua.cpp src/loader/lua_frame_gc.cpp src/loader/lua_values.cpp src/loader/mod_ui.cpp src/loader/lua_data.cpp
     src/loader/lua_native_hooks.cpp src/loader/lua_explorer.cpp src/loader/native_hook.cpp src/loader/native_hook.S)
   target_link_libraries(loader_core PUBLIC rise_lua rise_imgui_ui nlohmann_json::nlohmann_json log jnigraphics)  # (jnigraphics: d2d images)

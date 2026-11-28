@@ -4,6 +4,14 @@
 #include <cstdint>
 
 namespace nvn::mhgu_display {
+bool content_point(float &x, float &y, VkExtent2D screen, VkRect2D picture) {
+    if (!std::isfinite(x) || !std::isfinite(y) || x < 0 || x > 1 || y < 0 || y > 1
+            || !screen.width || !screen.height || !picture.extent.width || !picture.extent.height) return false;
+    const float px = x * screen.width - picture.offset.x, py = y * screen.height - picture.offset.y;
+    if (px < 0 || py < 0 || px > picture.extent.width || py > picture.extent.height) return false;
+    x = px / picture.extent.width; y = py / picture.extent.height;
+    return true;
+}
 VkViewport viewport(VkViewport v) {
     if (!std::isfinite(v.x)) v.x = 0;
     if (!std::isfinite(v.y)) v.y = 0;

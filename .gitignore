@@ -22,3 +22,42 @@ build-*/
 __pycache__/
 .claude/
 .DS_Store
+
+# Local environment and signing material
+.env
+.env.*
+!.env.example
+local.properties
+key.properties
+keystore.properties
+secrets.properties
+*.key
+*.pem
+
+# Additional build outputs
+.gradle/
+cmake-build-*/
+**/build/
+out/
+out-*/
+*.o
+*.obj
+*.a
+*.so
+*.class
+*.dex
+*.aar
+*.aab
+*.exe
+*.pdb
+
+# Local game data and saves
+/dumps/
+/game-data/
+/save/
+/saves/
+/sdmc/
+*.sav
+*.save
+*.nso
+*.nro

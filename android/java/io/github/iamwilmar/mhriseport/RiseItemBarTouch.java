@@ -17,7 +17,14 @@ final class RiseItemBarTouch {
     private boolean moved, swiped;
 
     boolean down(int id, float x, float y, int width, int height, long timeMs) {
-        if (pointerId >= 0 || width <= 0 || height <= 0 || x < width * ZONE_LEFT || y < height * ZONE_TOP)
+        return down(id, x, y, width, height, timeMs, 0, 0);
+    }
+
+    boolean down(int id, float x, float y, int width, int height, long timeMs, float offsetX, float offsetY) {
+        if (pointerId >= 0 || id < 0 || width <= 0 || height <= 0 || !Float.isFinite(x) || !Float.isFinite(y)
+                || !Float.isFinite(offsetX) || !Float.isFinite(offsetY) || x < 0 || x > width || y < 0 || y > height
+                || x - offsetX < width * ZONE_LEFT || x - offsetX > width
+                || y - offsetY < height * ZONE_TOP || y - offsetY > height)
             return false;
         pointerId = id;
         startX = x;

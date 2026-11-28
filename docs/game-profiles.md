@@ -1,6 +1,6 @@
 # Game version profiles
 
-The launcher/runtime currently recognizes and routes two exact main-module profiles; JP gameplay remains unverified on Android devices:
+The launcher/runtime recognizes and routes two exact main-module profiles. The touch, camera and graphics additions documented below have not been tested on an Android device:
 
 | Profile | NPDM title ID | `main` build ID (NSO module-ID prefix) | Required RomFS update marker |
 |---|---|---|---|
@@ -21,9 +21,11 @@ and stops once the frame hook is installed. The JP 16.0.2 profile now has its ow
 `findMasterPlayer` entries, managed Invoke/signature-table locations, allocation and retain/release
 entry points, and VM-context slot. The probe resolves method rows by TDB name/arity rather than
 reusing US row indices; runtime instruction guards fail closed if the loaded module differs. This
-enables the same managed reflection and Lua hook path for both profiles. US-only camera projection,
-game-settings tweaks and dynamic resolution remain disabled for JP; the JP FPS clock and
-application-entry/UI maps stay on their separate profile fields. General resource loading and the
-common runtime continue through the same core.
+enables the same managed reflection and Lua hook path for both profiles. Camera projection,
+native singleton lookup, runtime type lookup and motion-node lookup now select their own US/JP
+addresses. Game-side graphics settings and dynamic resolution use graphics_profile.h, with
+separate instruction guards for settings and resolution. No US RVA is used for the JP profile.
+The FPS clock and application-entry/UI maps keep their separate profile fields. See
+touch-modules.md for the independent input modules, address evidence and verification limits.
 
 Recognition and a successful build do not prove that the Japanese game is playable. The JP profile still needs the same runtime-level validation as any new game build: launch, title/menu, a scene, controls, audio, exit, and save/reload on an Android ARM64 device. Version-specific optional mods are not claimed compatible merely because the base profile is recognized.

@@ -74,7 +74,7 @@ inline constexpr Profile kUs1601{
      {0x6b64068, 0}, 0x12a7a798, 0x12950358, 0x408, 0x410},
     {0x12674898, 0x12674830, 0x12a8c030, {0x7d2513c, 0xd100c3ff}}};
 inline constexpr Profile kJp1602{
-    "jp-16.0.2", "16.0.2", 0x0100559011740000ULL, kJp1602BuildId, false,
+    "jp-16.0.2", "16.0.2", 0x0100559011740000ULL, kJp1602BuildId, true,
     true, true, 0x12a033f0, 0x6b106d8,
     {0x12a033f0, 1, 0x7bd1804, 0x7bd1884},
     {{0x69e2358, 0xd10103ff}, {0x262c9c, 0xd0092648},

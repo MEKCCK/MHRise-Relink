@@ -33,6 +33,8 @@
 #include "nnsdk/host.h"
 #include "nnsdk/rutas.h"
 #include "nnsdk/ini.h"
+#include "loader/imports.h"
+#include "nnsdk/picture_input.h"
 
 namespace {
 
@@ -329,6 +331,7 @@ void record_input() {
 // Los controles táctiles (GameActivity.java): sus botones, y los sticks que lleva un dedo (bit 0 el izquierdo, bit 1 el
 // derecho). Un stick tocado manda sobre el del mando; al soltarlo vuelve el del mando (g_pad_sticks).
 std::atomic<uint64_t> g_touch_buttons{0};
+std::atomic<uint64_t> g_menu_buttons{0};
 std::atomic<uint32_t> g_touch_sticks_on{0};
 std::atomic<int32_t> g_pad_sticks[4] = {};
 // Where the touch sticks are (kept for when a combo lets go of one), and the stick directions that a combo or a mapped
@@ -399,7 +402,7 @@ void publish() {
         pad |= out;
     }
     const uint64_t touch = g_touch_buttons;
-    g_input.buttons = pad | g_auto_buttons | touch;
+    g_input.buttons = pad | g_auto_buttons | touch | g_menu_buttons;
     // (a real stick's directions are in pad too, from g_axis_buttons: those don't count, only what was mapped)
     force_sticks((g_key_buttons | g_axis_forced | out | touch) & kStickDirs);
     record_input();
@@ -769,7 +772,47 @@ void on_cmd(android_app* app, int32_t cmd) {
 // ---- los controles táctiles y el menú de controles (android/java: GameActivity, TouchPad, SettingsMenu) ----------
 #ifdef MHRISE_LUA_DEBUG
 #include "loader/rise_touch.h"
+#include "loader/rise_hud_layout.h"
+#include "loader/rise_menu_pointer.h"
 #endif
+extern "C" JNIEXPORT void JNICALL Java_io_github_iamwilmar_mhriseport_GameActivity_nativeMenuPoint(JNIEnv*, jclass, jint action, jfloat x, jfloat y) {
+#ifdef MHRISE_LUA_DEBUG
+    if (action != 2) {
+        auto *window = static_cast<ANativeWindow*>(g_window_state.window.load());
+        const int width = window ? ANativeWindow_getWidth(window) : 0;
+        const int height = window ? ANativeWindow_getHeight(window) : 0;
+        using Map = decltype(&nnsdk_game_point);
+        static std::atomic<Map> cached{nullptr};
+        auto map = cached.load();
+        if (!map) { map = reinterpret_cast<Map>(nnsdk_symbol("nnsdk_game_point")); cached.store(map); }
+        if (!map || width <= 0 || height <= 0 || !map(&x, &y, uint32_t(width), uint32_t(height))) action = 2;
+    }
+    if (action == 2) x = y = 0;
+    rise_menu_pointer::point(action, x, y, [](bool down) {
+        g_menu_buttons.store(down ? 1u : 0u);
+        publish();
+    });
+#endif
+}
+extern "C" JNIEXPORT void JNICALL Java_io_github_iamwilmar_mhriseport_GameActivity_nativeItemPouchPoint(JNIEnv*, jclass, jint action, jfloat x, jfloat y) {
+#ifdef MHRISE_LUA_DEBUG
+    if (action != 2) {
+        auto *window = static_cast<ANativeWindow*>(g_window_state.window.load());
+        const int width = window ? ANativeWindow_getWidth(window) : 0;
+        const int height = window ? ANativeWindow_getHeight(window) : 0;
+        using Map = decltype(&nnsdk_game_point);
+        static std::atomic<Map> cached{nullptr};
+        auto map = cached.load();
+        if (!map) { map = reinterpret_cast<Map>(nnsdk_symbol("nnsdk_game_point")); cached.store(map); }
+        if (!map || width <= 0 || height <= 0 || !map(&x, &y, uint32_t(width), uint32_t(height))) action = 2;
+    }
+    if (action == 2) x = y = 0;
+    rise_menu_pointer::item_pouch_point(action, x, y, [](bool down) {
+        g_menu_buttons.store(down ? 1u : 0u);
+        publish();
+    });
+#endif
+}
 extern "C" JNIEXPORT jint JNICALL Java_io_github_iamwilmar_mhriseport_GameActivity_nativeTouchState(JNIEnv*, jclass) {
 #ifdef MHRISE_LUA_DEBUG
     return rise_touch::state();
@@ -783,6 +826,12 @@ extern "C" JNIEXPORT void JNICALL Java_io_github_iamwilmar_mhriseport_GameActivi
 #endif
 }
 
+extern "C" JNIEXPORT void JNICALL Java_io_github_iamwilmar_mhriseport_GameActivity_nativeHudPosition(JNIEnv*, jclass, jint part, jfloat x, jfloat y) {
+#ifdef MHRISE_LUA_DEBUG
+    rise_hud_layout::position(part, x, y);
+#endif
+}
+
 // Lo que tocan los dedos: los botones de la consola (bits de NpadButton), qué sticks lleva un dedo (bit 0 el izquierdo,
 // bit 1 el derecho) y dónde (de -1 a 1, y hacia arriba positivo).
 extern "C" JNIEXPORT void JNICALL Java_io_github_iamwilmar_mhriseport_GameActivity_nativeTouch(JNIEnv*, jclass, jlong buttons,
@@ -791,6 +840,9 @@ extern "C" JNIEXPORT void JNICALL Java_io_github_iamwilmar_mhriseport_GameActivi
     const uint64_t now = static_cast<uint64_t>(buttons);
     latch(now & ~g_touch_buttons.exchange(now));
     const uint32_t on = static_cast<uint32_t>(sticks_on) & 3u;
+#ifdef MHRISE_LUA_DEBUG
+    rise_touch::interacting(now != 0 || on != 0);
+#endif
     const uint32_t was = g_touch_sticks_on.exchange(on);
     const float v[4] = {lx, ly, rx, ry};
     const uint32_t forced = g_forced_sticks;  // (one a combo holds stays the combo's until it lets go)

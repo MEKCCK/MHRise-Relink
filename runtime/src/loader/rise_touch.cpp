@@ -16,6 +16,8 @@ using Clock = std::chrono::steady_clock;
 std::atomic<unsigned> flags{Menu};
 std::atomic<int64_t> sampled{0};
 std::atomic<int> request{0};
+std::atomic<bool> interacting_now{false};
+std::atomic<int64_t> last_sample{0}, retry_after{0};
 int64_t now_ms() { return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count(); }
 constexpr char game_state[] =
 #include "rise_game_state.lua.h"
@@ -58,6 +60,7 @@ struct Runtime {
 unsigned state() {
     return now_ms() - sampled.load(std::memory_order_acquire) < 300 ? flags.load() : Menu;
 }
+void interacting(bool active) { interacting_now.store(active, std::memory_order_relaxed); }
 void target(int action) {
     if (action == 0) request.store(0);
     else if (action == 2) request.store(-1);
@@ -70,13 +73,14 @@ void update(const Module &main, rise::Tdb &db, uintptr_t context, uintptr_t mana
     static thread_local bool updating = false;
     if (updating) return;
     static std::unique_ptr<Runtime> runtime;
-    static int64_t last = 0, retry = 0;
     const auto now = now_ms();
-    if (!context || !manager || now < retry || (now - last < 45 && !request.load())) return;
+    const int interval = interacting_now.load(std::memory_order_relaxed) ? 45 : 100;
+    if (!context || !manager || now < retry_after.load() || (now - last_sample.load() < interval && !request.load())) return;
     std::unique_lock guard(mod_lua::lua_mutex(), std::try_to_lock);
     if (!guard.owns_lock()) return;
     struct Guard { bool &flag; Guard(bool &v) : flag(v) { flag = true; } ~Guard() { flag = false; } } entered(updating);
-    last = now;
+    if (now < retry_after.load() || (now - last_sample.load() < interval && !request.load())) return;
+    last_sample.store(now);
     try {
         if (!runtime) runtime = std::make_unique<Runtime>(main, db, context, manager, base);
         auto &r = *runtime;
@@ -107,7 +111,7 @@ void update(const Module &main, rise::Tdb &db, uintptr_t context, uintptr_t mana
         sampled.store(now, std::memory_order_release);
     } catch (const std::exception &e) {
         __android_log_print(ANDROID_LOG_ERROR, "RiseTouch", "%s", e.what());
-        flags.store(Menu); sampled.store(0); runtime.reset(); retry = now + 1000;
+        flags.store(Menu); sampled.store(0); runtime.reset(); retry_after.store(now + 1000);
     }
 }
 }

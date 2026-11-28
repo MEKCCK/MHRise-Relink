@@ -76,7 +76,7 @@ int main() {
     assert(game_profile::kJp1602.application_entries.begin_rendering == 0x7bd1804);
     assert(game_profile::kJp1602.application_entries.end_rendering == 0x7bd1884);
     assert(game_profile::has_verified_address_features(us));
-    assert(!game_profile::has_verified_address_features(jp));
+    assert(game_profile::has_verified_address_features(jp));
     assert(game_profile::has_managed_mod_features(us));
     assert(game_profile::has_managed_mod_features(jp));
     assert(game_profile::kJp1602.live.scene_manager_pointer == 0x127277f8);

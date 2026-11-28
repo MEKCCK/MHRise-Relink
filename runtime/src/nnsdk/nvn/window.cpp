@@ -378,7 +378,7 @@ volatile float* game_quality_rate() {
     static const auto* profile = graphics_profile::for_build_id(nnsdk::host().main_build_id);
     static const uint8_t* base = nnsdk::host().main_base;
     static const bool known = [] {
-        const bool ok = profile && graphics_profile::matches(*profile, base, nnsdk::host().main_size);
+        const bool ok = profile && graphics_profile::matches_quality(*profile, base, nnsdk::host().main_size);
         NVN_LOG("dynamic resolution: %s\n", ok ? "build/address checks passed" : "unknown code: leaving resolution alone");
         return ok;
     }();

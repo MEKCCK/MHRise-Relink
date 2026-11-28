@@ -4,20 +4,23 @@ public final class RiseTouchModulesTest {
     private static void equal(long expected, long actual, String message) {
         if (expected != actual) throw new AssertionError(message + ": " + actual);
     }
+    private static void check(boolean ok, String message) {
+        if (!ok) throw new AssertionError(message);
+    }
 
     public static void main(String[] args) {
         RiseAutoZr run = new RiseAutoZr();
         equal(0, run.buttons(false, true, true, 1, 0, 0), "disabled");
         equal(0, run.buttons(true, false, true, 1, 0, 0), "weapon/menu gate");
         equal(0, run.buttons(true, true, false, 1, 0, 0), "no touch stick");
-        equal(0, run.buttons(true, true, true, .9f, 0, 0), "below engage threshold");
+        equal(0, run.buttons(true, true, true, .6f, 0, 0), "below engage threshold");
         equal(Controls.ZR, run.buttons(true, true, true, 1, 0, 0), "ZR, not R");
-        equal(Controls.ZR, run.buttons(true, true, true, .85f, 0, 0), "hysteresis");
-        equal(0, run.buttons(true, true, true, .7f, 0, 0), "stop moving");
+        equal(Controls.ZR, run.buttons(true, true, true, .55f, 0, 0), "hysteresis");
+        equal(0, run.buttons(true, true, true, .45f, 0, 0), "stop moving");
         equal(0, run.buttons(true, true, true, 1, 0, Controls.Y), "item/sheathing interrupts");
         equal(Controls.ZR, run.buttons(true, true, true, 1, 0, 0), "resume");
         run.reset();
-        equal(0, run.buttons(true, true, true, .85f, 0, 0), "release resets hysteresis");
+        equal(0, run.buttons(true, true, true, .6f, 0, 0), "release resets hysteresis");
 
         RiseMenuTouch menu = new RiseMenuTouch();
         if (!menu.down(1, 200, 200, 1000)) throw new AssertionError("capture menu");
@@ -29,6 +32,28 @@ public final class RiseTouchModulesTest {
         equal(Controls.UP, menu.move(1, 270, 190), "other pointer up keeps owner");
         menu.cancel();
         equal(0, menu.move(1, 270, 100), "cancel menu");
+        check(menu.down(1, 200, 200, 1000, 100), "capture direct tap");
+        check(!menu.tap(2, 200, 200, 200), "second finger cannot confirm");
+        check(menu.tap(1, 205, 200, 200), "stationary tap confirms target");
+        check(!menu.tap(1, 205, 200, 210), "tap consumed once");
+        check(menu.down(1, 200, 200, 1000, 300), "capture drag");
+        menu.move(1, 200, 270); menu.move(1, 200, 200);
+        check(!menu.tap(1, 200, 200, 350), "returning drag cannot confirm");
+        check(menu.down(1, 200, 200, 1000, 400), "capture hold");
+        check(!menu.tap(1, 200, 200, 801), "long press cannot confirm");
+        check(menu.down(1, 200, 200, 1000, 900), "capture cancelled tap");
+        menu.cancel(); check(!menu.tap(1, 200, 200, 950), "cancel cannot confirm");
+
+        RiseItemPouchTouch pouch = new RiseItemPouchTouch();
+        check(!pouch.down(1, Float.NaN, 20, 1000, 0), "invalid pouch point");
+        check(pouch.down(1, 100, 100, 1000, 100), "capture pouch gesture");
+        check(!pouch.move(2, 200, 100), "other finger cannot steal pouch gesture");
+        check(pouch.move(1, 130, 100), "pouch drag emits selection move");
+        check(!pouch.tap(1, 130, 100, 200), "drag selects without consuming item");
+        check(pouch.down(1, 100, 100, 1000, 300), "capture pouch tap");
+        check(pouch.tap(1, 104, 103, 500), "short pouch tap confirms");
+        check(pouch.down(1, 100, 100, 1000, 600), "capture pouch cancel");
+        pouch.cancel(); check(!pouch.tap(1, 100, 100, 700), "cancel cannot confirm pouch item");
 
         RiseButtonPulse item = new RiseButtonPulse(), arrows = new RiseButtonPulse();
         item.add(Controls.L | Controls.A, 100);
@@ -50,8 +75,57 @@ public final class RiseTouchModulesTest {
         equal(RiseTargetLock.UNLOCK, lock.release(true, false, 500), "hold unlocks");
         equal(0, lock.release(false, false, 90), "cancel cannot lock");
         equal(0, lock.release(true, true, 90), "drag cannot lock");
+        check(RiseThermalBoost.allowed(1, 2), "GPU boost remains below moderate thermal status");
+        check(!RiseThermalBoost.allowed(2, 2), "GPU boost stops at moderate thermal status");
         equal(Controls.Ctl.values().length, Controls.HOME.length, "layout covers every control");
         if (Controls.Ctl.AUTO_ZR.combo() || Controls.Ctl.TARGET_LOCK.combo()) throw new AssertionError("dedicated controls are not combos");
+        for (Controls.Ctl c : new Controls.Ctl[]{Controls.Ctl.DPAD_TOGGLE, Controls.Ctl.HUD_MAP, Controls.Ctl.HUD_ITEMS}) {
+            check(!c.combo() && !Controls.isButton(c), "UI action cannot become a held controller button");
+        }
+        for (Controls.Ctl c : new Controls.Ctl[]{Controls.Ctl.HUD_WIREBUG, Controls.Ctl.HUD_SCROLL})
+            check(c.hud() && !c.combo() && !Controls.isButton(c), "HUD layout handle is not an input button");
+        check(RiseWirebugLayout.x(Float.NaN) == RiseWirebugLayout.HOME_X, "wirebug invalid position defaults");
+        check(RiseWirebugLayout.y(-1) == RiseWirebugLayout.HEIGHT / 2, "wirebug top clamp");
+        check(RiseWeaponScrollLayout.x(2) == 1 - RiseWeaponScrollLayout.WIDTH / 2, "weapon scroll right clamp");
+        RiseFloatingStick floating = new RiseFloatingStick();
+        check(!floating.down(1, 800, 800, 1000, 1000, 100), "right side is not floating stick");
+        check(!floating.down(1, 100, 100, 1000, 1000, 100), "top menu area is excluded");
+        check(!floating.down(1, Float.NaN, 800, 1000, 1000, 100), "invalid coordinate");
+        check(floating.down(1, 0, 1000, 1000, 1000, 100), "edge origin accepted");
+        check(floating.x() == 0 && floating.y() == 1000, "origin is neutral at exact touch point");
+        check(!floating.down(2, 200, 800, 1000, 1000, 100), "second pointer cannot steal origin");
+        floating.up(2);
+        check(floating.owns(1), "unrelated pointer release ignored");
+        floating.up(1);
+        check(!floating.active(), "release hides floating stick");
+        check(floating.down(3, 200, 800, 1000, 1000, 100), "new floating origin");
+        floating.cancel();
+        check(!floating.active(), "pause/cancel releases origin");
+        check(RiseMapLayout.x(Float.NaN) == RiseMapLayout.HOME_X, "map invalid position defaults");
+        check(RiseMapLayout.x(-1) == RiseMapLayout.WIDTH / 2, "map left clamp");
+        check(Math.abs(RiseMapLayout.contentRight(2400, 1000, 16f / 9f) - .87037f) < .001f,
+                "map clamps to centered 16:9 content edge");
+        check(RiseMapLayout.contentRight(1920, 1080, 16f / 9f) == 1, "wide game content reaches screen edge");
+        check(RiseMapLayout.x(1, .87f) < .87f, "map stays inside content edge");
+        check(RiseMapLayout.y(2) == 1 - RiseMapLayout.HEIGHT / 2, "map bottom clamp");
+        check(RiseItemBarLayout.y(Float.POSITIVE_INFINITY) == RiseItemBarLayout.HOME_Y, "items invalid position defaults");
+        check(RiseItemBarLayout.x(2) == 1 - RiseItemBarLayout.WIDTH / 2, "items right clamp");
+        check(RiseItemBarLayout.offsetX(RiseItemBarLayout.HOME_X, 1000) == 0, "default items have no offset");
+        RiseTouchOutput output = new RiseTouchOutput();
+        check(output.changed(0, 0, 0, 0, 0, 0), "first packet always published");
+        for (int i = 0; i < 1000; i++) check(!output.changed(0, 0, 0, 0, 0, 0), "idle packets suppressed");
+        check(output.changed(0, 1, 0, 0, 0, 0), "neutral touch claims stick from physical pad");
+        check(output.changed(Controls.ZR, 1, 1, 0, 0, 0), "press and move published");
+        check(!output.changed(Controls.ZR, 1, 1, 0, 0, 0), "steady held stick suppressed");
+        check(output.changed(Controls.ZR, 1, .9f, 0, 0, 0), "axis change published immediately");
+        check(output.changed(Controls.ZR, 3, .9f, 0, 0, 0), "second stick claims ownership");
+        check(output.changed(Controls.ZR, 3, .9f, 0, 0, .2f), "right stick change published");
+        check(output.changed(0, 0, 0, 0, 0, 0), "release returns ownership to pad");
+        check(!output.changed(0, 0, .5f, 0, 0, 0), "inactive axes do not generate input");
+        equal(16, RiseTouchOutput.pollDelay(true, false), "pulse timings retained");
+        equal(50, RiseTouchOutput.pollDelay(false, true), "touch polling retained");
+        check(RiseTouchOutput.pollDelay(false, false) > 50 && RiseTouchOutput.pollDelay(false, false) < 300,
+                "idle checks reduced while state stays fresh");
         System.out.println("RiseTouchModulesTest OK");
     }
 }

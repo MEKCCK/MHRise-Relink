@@ -578,7 +578,8 @@ private:
         }
         if (!NVN_FLAG("no_hud_heat")) {  // (Android's thermal headroom: 100 % is where it starts to throttle hard)
             const float h = nvn::thermal_headroom();
-            if (h >= 0.0f) snprintf(lines[n].text, sizeof lines[n].text, "HEAT %d%%", static_cast<int>(h * 100.0f + 0.5f));
+            if (h >= 0.0f) snprintf(lines[n].text, sizeof lines[n].text, "HEAT %d%%",
+                                    static_cast<int>(std::clamp(h, 0.0f, 1.0f) * 100.0f + 0.5f));
             else snprintf(lines[n].text, sizeof lines[n].text, "HEAT N/A");
             lines[n++].color = h >= 0.95f ? kBad : h >= 0.8f ? kWarn : h < 0.0f ? kDim : kText;
         }

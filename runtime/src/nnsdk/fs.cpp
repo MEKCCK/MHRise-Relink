@@ -31,6 +31,8 @@
 #include <vector>
 
 #include "nnsdk/rutas.h"
+#include "nnsdk/runtime.h"
+#include "nnsdk/game_profile.h"
 #include "nnsdk/watch.h"
 #include "nnsdk/nvn/flags.h"
 #include "nnsdk/types.h"
@@ -85,9 +87,12 @@ constexpr Result kPathNotFound{0x202}, kPathAlreadyExists{0x402}, kDirectoryNotE
 constexpr int kOpenWrite = 2, kOpenAppend = 4;
 constexpr int kDirOpenDirs = 1, kDirOpenFiles = 2;
 constexpr int kWriteFlush = 1;
-// MH Rise (0100B04011742000) y el tamaño de su partida según su control.nacp: 400 MB + 8 MB de journal.
-constexpr uint64_t kProgramId = 0x0100B04011742000;
+// Both supported regional profiles currently share the save-size declaration.
 constexpr int64_t kSaveSize = 0x19000000, kSaveJournalSize = 0x800000;
+uint64_t program_id() {
+    const auto* profile = game_profile::for_build_id(nnsdk::host().main_build_id);
+    return profile ? profile->app_id : 0;
+}
 
 struct Mount {
     std::string dir;
@@ -142,7 +147,8 @@ void mount(const char* name, const std::string& dir, bool read_only = false, boo
 const std::vector<std::string>& mod_roots() {
     static const std::vector<std::string> roots = [] {
         std::vector<std::string> r;
-        const std::string dir = data_dir() + "/mods";
+        const char* shared = getenv("NIER_MODS");
+        const std::string dir = shared && *shared ? shared : data_dir() + "/mods";
         if (DIR* d = opendir(dir.c_str())) {
             while (const dirent* e = readdir(d)) {
                 if (e->d_name[0] == '.' || e->d_name[0] == '#') continue;
@@ -278,7 +284,7 @@ bool IsSaveDataExisting(const account::Uid&) {
 }
 // MH Rise busca también las partidas de otros juegos suyos (bonificaciones): aquí no hay ninguna.
 bool IsSaveDataExisting(ApplicationId app, const account::Uid& uid) {
-    return app.value == kProgramId && IsSaveDataExisting(uid);
+    return app.value == program_id() && IsSaveDataExisting(uid);
 }
 Result MountSaveData(const char* name, const account::Uid& uid) {
     EnsureSaveData(uid);
@@ -286,7 +292,7 @@ Result MountSaveData(const char* name, const account::Uid& uid) {
     return ResultSuccess;
 }
 Result MountSaveDataReadOnly(const char* name, ApplicationId app, const account::Uid& uid) {
-    if (app.value != kProgramId || !IsSaveDataExisting(uid)) return kTargetNotFound;
+    if (app.value != program_id() || !IsSaveDataExisting(uid)) return kTargetNotFound;
     mount(name, data_dir() + "/save", true);
     return ResultSuccess;
 }

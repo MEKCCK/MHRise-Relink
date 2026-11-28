@@ -174,11 +174,11 @@ Id EmitBitwiseNot32(EmitContext& ctx, Id value) {
 }
 
 Id EmitFindSMsb32(EmitContext& ctx, Id value) {
-    return ctx.OpFindSMsb(ctx.U32[1], value);
+    return ctx.OpBitcast(ctx.U32[1], ctx.OpFindSMsb(ctx.S32[1], ctx.OpBitcast(ctx.S32[1], value)));
 }
 
 Id EmitFindUMsb32(EmitContext& ctx, Id value) {
-    return ctx.OpFindUMsb(ctx.U32[1], value);
+    return ctx.OpBitcast(ctx.U32[1], ctx.OpFindUMsb(ctx.S32[1], value));
 }
 
 Id EmitSMin32(EmitContext& ctx, Id a, Id b) {

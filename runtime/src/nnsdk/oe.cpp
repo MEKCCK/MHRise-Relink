@@ -17,6 +17,7 @@
 #include <string>
 
 #include "nnsdk/runtime.h"
+#include "nnsdk/game_profile.h"
 #include "nnsdk/types.h"
 #include "nnsdk/ini.h"
 #include "nnsdk/activity.h"
@@ -120,7 +121,8 @@ settings::LanguageCode GetDesiredLanguage() {
 
 void GetDisplayVersion(DisplayVersion* out) {
     memset(out, 0, sizeof *out);
-    strcpy(out->value, "16.0.1");
+    const auto* profile = game_profile::for_build_id(nnsdk::host().main_build_id);
+    if (profile) strncpy(out->value, profile->version, sizeof out->value - 1);
 }
 
 }  // namespace nn::oe

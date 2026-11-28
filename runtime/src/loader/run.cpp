@@ -19,6 +19,8 @@
 #include "loader/probe.h"
 #include "loader/tls.h"
 #include "nnsdk/host.h"
+#include "nnsdk/game_profile.h"
+#include "nnsdk/rutas.h"
 
 // Después de nso.h: <link.h> define STB_WEAK y STT_OBJECT como macros.
 #include <link.h>
@@ -111,9 +113,19 @@ extern "C" __attribute__((visibility("hidden"))) int dl_iterate_phdr(int (*cb)(d
 }
 
 #ifdef MHRISE_LUA_DEBUG
+#include "loader/application_lua.h"
 #include "loader/tdb_lua.h"
 #include "nnsdk/ini.h"
 #include <filesystem>
+#include <mutex>
+#endif
+
+#ifdef MHRISE_LUA_DEBUG
+namespace {
+void service_mod_ui_frame() {
+    service_resident_mod_ui_frame(g_main);
+}
+}  // namespace
 #endif
 
 int nier_run(const RunConfig& cfg) {
@@ -121,6 +133,11 @@ int nier_run(const RunConfig& cfg) {
     std::string err;
     if (!init_imports(cfg.nnsdk, err)) die(err);
     if (!load_nso(cfg.exefs + "/main", g_main, err)) die(err);
+    const auto* profile = game_profile::for_build_id(g_main.build_id);
+    if (!profile) die("unsupported MH Rise main build ID");
+    const auto& routes = rutas::get();
+    if (!routes.profile.empty() && routes.profile != profile->id)
+        die("rutas.txt profile does not match the main build ID");
 #ifdef MHRISE_LUA_DEBUG
     if (const char* priv = getenv("NIER_INTERNO")) {
         const auto scripts = std::filesystem::path(priv) / "reframework" / "autorun";
@@ -162,6 +179,10 @@ int nier_run(const RunConfig& cfg) {
     host.window_state = cfg.window_state;
     host.text_input = cfg.text_input;
     host.ask_text = cfg.ask_text;
+#ifdef MHRISE_LUA_DEBUG
+    if (profile->mod_ui_present_fallback)
+        host.service_mod_ui_frame = service_mod_ui_frame;
+#endif
     host.main_base = g_main.base;
     host.main_size = g_main.size;
     host.main_text_size = (size_t{g_main.seg_off[0]} + g_main.seg_size[0] + 0xFFF) & ~size_t{0xFFF};

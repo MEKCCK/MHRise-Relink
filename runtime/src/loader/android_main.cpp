@@ -33,6 +33,8 @@
 #include "nnsdk/host.h"
 #include "nnsdk/rutas.h"
 #include "nnsdk/ini.h"
+#include "loader/imports.h"
+#include "nnsdk/picture_input.h"
 
 namespace {
 
@@ -329,6 +331,7 @@ void record_input() {
 // Los controles táctiles (GameActivity.java): sus botones, y los sticks que lleva un dedo (bit 0 el izquierdo, bit 1 el
 // derecho). Un stick tocado manda sobre el del mando; al soltarlo vuelve el del mando (g_pad_sticks).
 std::atomic<uint64_t> g_touch_buttons{0};
+std::atomic<uint64_t> g_menu_buttons{0};
 std::atomic<uint32_t> g_touch_sticks_on{0};
 std::atomic<int32_t> g_pad_sticks[4] = {};
 // Where the touch sticks are (kept for when a combo lets go of one), and the stick directions that a combo or a mapped
@@ -399,7 +402,7 @@ void publish() {
         pad |= out;
     }
     const uint64_t touch = g_touch_buttons;
-    g_input.buttons = pad | g_auto_buttons | touch;
+    g_input.buttons = pad | g_auto_buttons | touch | g_menu_buttons;
     // (a real stick's directions are in pad too, from g_axis_buttons: those don't count, only what was mapped)
     force_sticks((g_key_buttons | g_axis_forced | out | touch) & kStickDirs);
     record_input();
@@ -767,6 +770,67 @@ void on_cmd(android_app* app, int32_t cmd) {
 }  // namespace
 
 // ---- los controles táctiles y el menú de controles (android/java: GameActivity, TouchPad, SettingsMenu) ----------
+#ifdef MHRISE_LUA_DEBUG
+#include "loader/rise_touch.h"
+#include "loader/rise_hud_layout.h"
+#include "loader/rise_menu_pointer.h"
+#endif
+extern "C" JNIEXPORT void JNICALL Java_io_github_iamwilmar_mhriseport_GameActivity_nativeMenuPoint(JNIEnv*, jclass, jint action, jfloat x, jfloat y) {
+#ifdef MHRISE_LUA_DEBUG
+    if (action != 2) {
+        auto *window = static_cast<ANativeWindow*>(g_window_state.window.load());
+        const int width = window ? ANativeWindow_getWidth(window) : 0;
+        const int height = window ? ANativeWindow_getHeight(window) : 0;
+        using Map = decltype(&nnsdk_game_point);
+        static std::atomic<Map> cached{nullptr};
+        auto map = cached.load();
+        if (!map) { map = reinterpret_cast<Map>(nnsdk_symbol("nnsdk_game_point")); cached.store(map); }
+        if (!map || width <= 0 || height <= 0 || !map(&x, &y, uint32_t(width), uint32_t(height))) action = 2;
+    }
+    if (action == 2) x = y = 0;
+    rise_menu_pointer::point(action, x, y, [](bool down) {
+        g_menu_buttons.store(down ? 1u : 0u);
+        publish();
+    });
+#endif
+}
+extern "C" JNIEXPORT void JNICALL Java_io_github_iamwilmar_mhriseport_GameActivity_nativeItemPouchPoint(JNIEnv*, jclass, jint action, jfloat x, jfloat y) {
+#ifdef MHRISE_LUA_DEBUG
+    if (action != 2) {
+        auto *window = static_cast<ANativeWindow*>(g_window_state.window.load());
+        const int width = window ? ANativeWindow_getWidth(window) : 0;
+        const int height = window ? ANativeWindow_getHeight(window) : 0;
+        using Map = decltype(&nnsdk_game_point);
+        static std::atomic<Map> cached{nullptr};
+        auto map = cached.load();
+        if (!map) { map = reinterpret_cast<Map>(nnsdk_symbol("nnsdk_game_point")); cached.store(map); }
+        if (!map || width <= 0 || height <= 0 || !map(&x, &y, uint32_t(width), uint32_t(height))) action = 2;
+    }
+    if (action == 2) x = y = 0;
+    rise_menu_pointer::item_pouch_point(action, x, y, [](bool down) {
+        g_menu_buttons.store(down ? 1u : 0u);
+        publish();
+    });
+#endif
+}
+extern "C" JNIEXPORT jint JNICALL Java_io_github_iamwilmar_mhriseport_GameActivity_nativeTouchState(JNIEnv*, jclass) {
+#ifdef MHRISE_LUA_DEBUG
+    return rise_touch::state();
+#else
+    return 1;
+#endif
+}
+extern "C" JNIEXPORT void JNICALL Java_io_github_iamwilmar_mhriseport_GameActivity_nativeTargetLock(JNIEnv*, jclass, jint action) {
+#ifdef MHRISE_LUA_DEBUG
+    rise_touch::target(action);
+#endif
+}
+
+extern "C" JNIEXPORT void JNICALL Java_io_github_iamwilmar_mhriseport_GameActivity_nativeHudPosition(JNIEnv*, jclass, jint part, jfloat x, jfloat y) {
+#ifdef MHRISE_LUA_DEBUG
+    rise_hud_layout::position(part, x, y);
+#endif
+}
 
 // Lo que tocan los dedos: los botones de la consola (bits de NpadButton), qué sticks lleva un dedo (bit 0 el izquierdo,
 // bit 1 el derecho) y dónde (de -1 a 1, y hacia arriba positivo).
@@ -776,6 +840,9 @@ extern "C" JNIEXPORT void JNICALL Java_io_github_iamwilmar_mhriseport_GameActivi
     const uint64_t now = static_cast<uint64_t>(buttons);
     latch(now & ~g_touch_buttons.exchange(now));
     const uint32_t on = static_cast<uint32_t>(sticks_on) & 3u;
+#ifdef MHRISE_LUA_DEBUG
+    rise_touch::interacting(now != 0 || on != 0);
+#endif
     const uint32_t was = g_touch_sticks_on.exchange(on);
     const float v[4] = {lx, ly, rx, ry};
     const uint32_t forced = g_forced_sticks;  // (one a combo holds stays the combo's until it lets go)
@@ -1009,12 +1076,19 @@ void android_main(android_app* app) {
         if (fgets(line, sizeof line, f)) g_data.assign(line, strcspn(line, "\r\n"));
         fclose(f);
     }
+    std::string mod_root;
+    if (FILE* f = fopen((std::string(app->activity->internalDataPath) + "/mods_directory.txt").c_str(), "r")) {
+        char line[4096] = {};
+        if (fgets(line, sizeof line, f)) mod_root.assign(line, strcspn(line, "\r\n"));
+        fclose(f);
+    }
     if (g_data.empty()) {
         __android_log_print(ANDROID_LOG_ERROR, "NieR", "sin carpeta del juego: abre la app desde su icono");
         ANativeActivity_finish(app->activity);
         pump(app);
     }
     setenv("NIER_DATA", g_data.c_str(), 1);
+    if (!mod_root.empty()) setenv("NIER_MODS", mod_root.c_str(), 1);
     setenv("NIER_INTERNO", app->activity->internalDataPath, 1);  // files/ de la app: los drivers de GPU (nvn/driver.h)
     setenv("NIER_SETUP", "1", 1);  // la carpeta sale de la pantalla de inicio: el panel del HUD ofrece cambiarla
     setenv("NIER_TRAZA_DESDE", "94", 1);  // DEPURACIÓN: también vuelca los shaders de los draws trazados desde aquí
@@ -1040,6 +1114,8 @@ void android_main(android_app* app) {
         __android_log_print(ANDROID_LOG_ERROR, "NieR", "no puedo escribir %s: ¿falta el permiso de archivos?",
                             log.c_str());
     }
+    const std::string mods_root = mod_root.empty() ? g_data + "/mods" : mod_root;
+    printf("[mods] root: %s\n", mods_root.c_str());
     // Why the last run ended, as Android recorded it (GameActivity writes it before the game starts)
     if (FILE* f = fopen((g_data + "/last_exit.txt").c_str(), "r")) {
         char line[512];

@@ -3,6 +3,7 @@
 #include "loader/lua_values.h"
 #include "loader/screen_projection.h"
 #include "loader/application_lua.h"
+#include "loader/tdb_lua.h"
 #include "loader/lua_data.h"
 #include <algorithm>
 #include <GLES3/gl3.h>
@@ -164,9 +165,9 @@ bool key_state(lua_State *L, int which) {
 }
 int more_widgets(lua_State *L, Widget kind);
 int widget(lua_State *L) {
-  if (!drawing)
-    return luaL_error(L, "imgui requires an active on_frame or on_draw_ui callback");
   auto kind = static_cast<Widget>(lua_tointeger(L, lua_upvalueindex(1)));
+  if (!drawing && kind != LoadFont)
+    return luaL_error(L, "imgui requires an active on_frame or on_draw_ui callback");
   auto end = [&](Scope scope) {
     if (scopes.empty() || scopes.back() != scope)
       return luaL_error(L, "ImGui scope closed out of order");
@@ -1293,8 +1294,7 @@ void mod_lua::service_ui_frame() {
   if (ui) ImGui::SetCurrentContext(ui);
   if (!ui || !ImGui::GetIO().Fonts->IsBuilt() ||
       ImGui::GetIO().DisplaySize.x <= 0 || ImGui::GetIO().DisplaySize.y <= 0) {
-    draw_frame();
-    return;
+    return; // on_frame scripts may call ImGui; wait until NewFrame can run.
   }
   auto now = std::chrono::steady_clock::now();
   auto &io = ImGui::GetIO();
@@ -1302,6 +1302,15 @@ void mod_lua::service_ui_frame() {
   last = now;
   ImGui::NewFrame();
   drawing = true;
+  if (resident_scripts_pending()) {
+    ImGui::SetNextWindowPos({-10000, -10000}, ImGuiCond_Always);
+    ImGui::SetNextWindowSize({1, 1}, ImGuiCond_Always);
+    ImGui::Begin("###MOD script initialization", nullptr,
+                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
+                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBackground);
+    service_resident_scripts();
+    ImGui::End();
+  }
   if (visible) {
     // As wide as the settings menu (940 dp at most, 94% of the screen), from near the top, and only as tall as what
     // the scripts draw (up to the screen's bottom edge, then it scrolls)

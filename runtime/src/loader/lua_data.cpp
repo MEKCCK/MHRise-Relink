@@ -221,7 +221,8 @@ int process(lua_State *L) {
 std::vector<fs::path> mod_lua::framework_roots(const fs::path &private_root) {
   std::vector<fs::path> roots{private_root};
   if (const char *data = std::getenv("NIER_DATA")) {
-    auto mods = fs::path(data) / "mods";
+    const char *shared = std::getenv("NIER_MODS");
+    auto mods = shared && *shared ? fs::path(shared) : fs::path(data) / "mods";
     if (fs::is_directory(mods)) {
       std::vector<std::pair<int64_t, fs::path>> enabled;
       for (const auto &entry : fs::directory_iterator(mods)) {

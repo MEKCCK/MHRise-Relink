@@ -1,7 +1,7 @@
 name: release
 
 # Pushing a tag vX.Y.Z builds the optimized APK (tools/build_apk.sh RELEASE=1), signs it with the project's release key
-# (repository secrets RELEASE_KEYSTORE_B64 and RELEASE_KS_PASS, key alias recomp) and attaches it to the GitHub release
+# (repository secrets RELEASE_KEYSTORE_B64 and RELEASE_KS_PASS, key alias elite) and attaches it to the GitHub release
 # of that tag (created if missing). Two more APKs go with it, the same app under a benchmark's package name (AnTuTu,
 # Ludashi), for phones that run benchmarks at full clock (tools/build_apk.sh: PACKAGE).
 on:
@@ -52,12 +52,21 @@ jobs:
             echo "::error::Missing the RELEASE_KEYSTORE_B64 / RELEASE_KS_PASS repository secrets" >&2
             exit 1
           fi
-          export RELEASE=1 KEYSTORE="$RUNNER_TEMP/release.jks" KEY_ALIAS=recomp
+          export RELEASE=1 KEYSTORE="$RUNNER_TEMP/release.jks" KEY_ALIAS=elite
           APK_OUT="build/mhriseport-${GITHUB_REF_NAME}.apk" bash tools/build_apk.sh
           APK_OUT="build/mhriseport-${GITHUB_REF_NAME}-antutu.apk" PACKAGE=com.antutu.ABenchMark \
             LABEL="MH Rise port (AnTuTu)" bash tools/build_apk.sh
           APK_OUT="build/mhriseport-${GITHUB_REF_NAME}-ludashi.apk" PACKAGE=com.ludashi.benchmark \
             LABEL="MH Rise port (Ludashi)" bash tools/build_apk.sh
+          expected=773546b88c066a7d5cb4c951a3d27b5a6968fbffe2514a0553bfde396e2f57ad
+          for apk in build/mhriseport-"${GITHUB_REF_NAME}"*.apk; do
+            actual="$("$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk" |
+              sed -n 's/.*SHA-256 digest: //p' | head -n 1 | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+            if [ "$actual" != "$expected" ]; then
+              echo "::error::Unexpected APK signing certificate: $apk" >&2
+              exit 1
+            fi
+          done
           rm -f "$RUNNER_TEMP/release.jks"
       - name: Publish
         env:
@@ -65,5 +74,5 @@ jobs:
         run: |
           gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 ||
             gh release create "$GITHUB_REF_NAME" --verify-tag --title "MH Rise port $GITHUB_REF_NAME" \
-              --notes "Install the APK, then follow the README: you need your own extracted game files."
+              --notes "The launcher recognizes US 16.0.1 and Japan 16.0.2 files. JP address-specific options are disabled and JP gameplay remains unverified; follow the README and use your own extracted game files."
           gh release upload "$GITHUB_REF_NAME" build/mhriseport-"${GITHUB_REF_NAME}"*.apk --clobber

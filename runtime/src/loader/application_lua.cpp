@@ -1,4 +1,5 @@
 #include "loader/application_lua.h"
+#include "nnsdk/game_profile.h"
 #include "loader/lua_mod_hooks.h"
 #include "loader/lua_frame_gc.h"
 #include "loader/mod_ui.h"
@@ -236,14 +237,33 @@ void draw_ui() {
   fire(active.load(), Phase::Ui, -1);
 }
 void draw_frame() { fire(active.load(), Phase::Frame, -1); }
-void install_app_entries(const Module &m, rise::Tdb &db) {
+bool install_app_entries(const Module &m, rise::Tdb &db) {
   std::lock_guard lock(mutex);
   if (attached)
-    return;
-  auto app_slot = *reinterpret_cast<const uintptr_t *>(m.addr(0x12674850));
-  auto app = app_slot ? *reinterpret_cast<const uintptr_t *>(app_slot) : 0;
+    return true;
+  const auto *profile = game_profile::for_build_id(m.build_id);
+  if (!profile || !profile->application_entries.app_pointer ||
+      !profile->application_entries.pointer_dereferences) {
+    log_message(ANDROID_LOG_WARN,
+                "Application frame hooks are unavailable for this game profile");
+    return false;
+  }
+  const auto &layout = profile->application_entries;
+  if (!m.base || layout.app_pointer > m.size ||
+      sizeof(uintptr_t) > m.size - layout.app_pointer)
+    throw std::runtime_error("Invalid via.Application pointer offset");
+  uintptr_t app = *reinterpret_cast<const uintptr_t *>(m.addr(layout.app_pointer));
+  for (uint8_t level = 1; level < layout.pointer_dereferences; ++level) {
+    if (!app)
+      return false;
+    if (app % alignof(uintptr_t))
+      throw std::runtime_error("Unaligned via.Application pointer");
+    app = *reinterpret_cast<const uintptr_t *>(app);
+  }
   if (!app)
-    throw std::runtime_error("via.Application not initialized");
+    return false;
+  if (app % alignof(uintptr_t))
+    throw std::runtime_error("Unaligned via.Application pointer");
   auto ro = m.addr(m.seg_off[1]), end = ro + m.seg_size[1];
   auto type = db.find("via.ModuleEntry");
   auto [first, count] = db.field_range(type);
@@ -264,12 +284,37 @@ void install_app_entries(const Module &m, rise::Tdb &db) {
       throw std::runtime_error("via.ModuleEntry name and priority disagree");
     found[i] = {expected, slot, *slot};
   }
-  entries = found;
-  begin_rendering = entry_index("BeginRendering");
-  if (begin_rendering < 0)
+  int begin = -1, end_entry = -1;
+  for (size_t i = 0; i < found.size(); ++i) {
+    if (found[i].name == "BeginRendering") {
+      if (begin >= 0)
+        throw std::runtime_error("Duplicate BeginRendering entries");
+      begin = static_cast<int>(i);
+    } else if (found[i].name == "EndRendering") {
+      if (end_entry >= 0)
+        throw std::runtime_error("Duplicate EndRendering entries");
+      end_entry = static_cast<int>(i);
+    }
+  }
+  if (begin < 0 || (layout.end_rendering && end_entry < 0))
     throw std::runtime_error("Missing game frame entries");
+  auto verify_target = [&](int index, uint32_t offset, const char *name) {
+    if (!offset)
+      return;
+    const uint64_t text_end = uint64_t{m.seg_off[0]} + m.seg_size[0];
+    if (offset % 4 || offset < m.seg_off[0] ||
+        uint64_t{offset} + 4 > text_end ||
+        found[index].original != reinterpret_cast<Fn>(m.addr(offset)))
+      throw std::runtime_error(std::string("Unexpected ") + name +
+                               " entry for " + profile->id);
+  };
+  verify_target(begin, layout.begin_rendering, "BeginRendering");
+  if (end_entry >= 0)
+    verify_target(end_entry, layout.end_rendering, "EndRendering");
+  entries = found;
+  begin_rendering = begin;
+  end_rendering = end_entry;
   observe(begin_rendering);
-  end_rendering = entry_index("EndRendering");
   if (end_rendering >= 0) {
     observe(end_rendering);
     if (auto *L = active.load(); L && frame_gc) frame_gc->start(L);
@@ -280,5 +325,6 @@ void install_app_entries(const Module &m, rise::Tdb &db) {
   log_message(
       ANDROID_LOG_INFO,
       "via.Application: 269 named entries verified against via.ModuleEntry");
+  return true;
 }
 } // namespace mod_lua

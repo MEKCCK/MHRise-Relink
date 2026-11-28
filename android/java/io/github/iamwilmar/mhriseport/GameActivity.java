@@ -8,7 +8,9 @@ import android.content.Intent;
 import android.net.Uri;
 import android.widget.Toast;
 import android.graphics.PixelFormat;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.PowerManager;
 import android.os.VibrationEffect;
 import android.view.Gravity;
 import android.os.Vibrator;
@@ -31,6 +33,29 @@ public final class GameActivity extends NativeActivity implements TouchPad.Host 
     }
 
     static native void nativeTouch(long buttons, int sticksOn, float lx, float ly, float rx, float ry);
+    static native int nativeTouchState();
+    static native void nativeTargetLock(int action);
+    static native void nativeHudPosition(int part, float x, float y);
+    @Override public int gameTouchState() { return nativeTouchState(); }
+    @Override public float gameContentRight(int width, int height) {
+        if (width <= 0 || height <= 0) return 1;
+        float aspect = 16f / 9f;
+        File folder = SettingsMenu.gameFolder(this);
+        if (folder != null) {
+            Ini ini = new Ini(folder);
+            if (ini.on("aspect_4_3")) aspect = 4f / 3f;
+            else if (ini.on("aspect_16_10")) aspect = 16f / 10f;
+            else if (ini.on("aspect_21_9")) aspect = 21f / 9f;
+            else if (ini.on("aspect_stretch")) return 1;
+        }
+        return RiseMapLayout.contentRight(width, height, aspect);
+    }
+    @Override public void targetLock(int action) { nativeTargetLock(action); }
+    @Override public void hudPosition(int part, float x, float y) { nativeHudPosition(part, x, y); }
+    static native void nativeMenuPoint(int action, float x, float y);
+    @Override public void menuPoint(int action, float x, float y) { nativeMenuPoint(action, x, y); }
+    static native void nativeItemPouchPoint(int action, float x, float y);
+    @Override public void itemPouchPoint(int action, float x, float y) { nativeItemPouchPoint(action, x, y); }
     static native void nativeTouchPoint(int action, float x, float y, long timeNs, int viewWidth, int viewHeight);
     static native void nativePad(float deadzone, float trigger, int rightAxes, long[] combos, long[] mapping);
     static native void nativeTextAnswer(int serial, String text);
@@ -45,6 +70,9 @@ public final class GameActivity extends NativeActivity implements TouchPad.Host 
     private Controls controls;
     private TouchPad pad;
     private ModUi modUi;
+    private PowerManager thermalPower;
+    private PowerManager.OnThermalStatusChangedListener thermalListener;
+    private int thermalStatus = PowerManager.THERMAL_STATUS_NONE;
     void showModUi() {
         if (modUi != null && modUiReady()) modUi.setMenu(true);
     }
@@ -142,6 +170,8 @@ public final class GameActivity extends NativeActivity implements TouchPad.Host 
         return lua;
     }
     private boolean shown;
+    private boolean overlayTouchable = true;
+    private WindowManager.LayoutParams padLp;
     private Vibrator vibrator;
     private CaptureButton capture;  // the floating capture button, while Debug → Capture button is on
     private WindowManager.LayoutParams captureLp;
@@ -150,6 +180,7 @@ public final class GameActivity extends NativeActivity implements TouchPad.Host 
     protected void onCreate(Bundle state) {
         noteLastExit();  // (before the game starts and opens its log)
         super.onCreate(state);
+        ModFiles.restoreSharedRoot(getFilesDir(), SettingsMenu.gameFolder(this));
         // Expand into the cutout (Settings → Display): the game's window over the strip beside the camera too
         File cutoutFolder = SettingsMenu.gameFolder(this);
         if (cutoutFolder != null && new Ini(cutoutFolder).on("cutout")) {
@@ -225,7 +256,8 @@ public final class GameActivity extends NativeActivity implements TouchPad.Host 
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.TYPE_APPLICATION_PANEL,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS | overlayAcceleration(),
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS | overlayAcceleration()
+                        | (overlayTouchable ? 0 : WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE),
                 PixelFormat.TRANSLUCENT);
         lp.token = decor.getWindowToken();
         lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
@@ -233,6 +265,7 @@ public final class GameActivity extends NativeActivity implements TouchPad.Host 
         try {
             getWindowManager().addView(pad, lp);
             shown = true;
+            padLp = lp;
             if (luaBuild(this)) {
                 modUi = new ModUi(this);
                 if (resumed) modUi.onResume();
@@ -270,29 +303,51 @@ public final class GameActivity extends NativeActivity implements TouchPad.Host 
     // GPU boost (Performance): on while the game is in front, if the switch is on and the GPU is an Adreno
     private void applyTurbo(boolean front) {
         File folder = SettingsMenu.gameFolder(this);
-        boolean on = front && folder != null && new Ini(folder).on("adreno_turbo") && GpuInfo.read(folder).adreno();
+        boolean on = front && folder != null && new Ini(folder).on("adreno_turbo") && GpuInfo.read(folder).adreno()
+                && RiseThermalBoost.allowed(thermalStatus, PowerManager.THERMAL_STATUS_MODERATE);
         try {
             nativeTurbo(on);
         } catch (UnsatisfiedLinkError ignored) {
         }
     }
 
+    private void watchThermals(boolean watch) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return;
+        if (watch) {
+            PowerManager manager = getSystemService(PowerManager.class);
+            if (manager == null) return;
+            thermalStatus = manager.getCurrentThermalStatus();
+            if (thermalListener == null) thermalListener = status -> {
+                thermalStatus = status;
+                applyTurbo(resumed);
+            };
+            manager.addThermalStatusListener(getMainExecutor(), thermalListener);
+            thermalPower = manager;
+        } else if (thermalPower != null && thermalListener != null) {
+            thermalPower.removeThermalStatusListener(thermalListener);
+            thermalPower = null;
+        }
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
+        if (pad != null) pad.setInputActive(true);
         resumed = true;
         RuntimeLifecycle.update(true, false);
         if (modUi != null) modUi.onResume();
+        watchThermals(true);
         applyTurbo(true);
     }
 
     @Override
     protected void onPause() {
         if (modUi != null) modUi.onPause();
-        applyTurbo(false);
-        if (pad != null) pad.releaseAll();  // (un dedo que se queda en un botón al irse la app no lo deja pulsado)
-        if (controls != null) controls.saveNow();  // (the app may not come back: swiped away from recents, killed for memory)
         resumed = false;
+        watchThermals(false);
+        applyTurbo(false);
+        if (pad != null) pad.setInputActive(false);
+        if (controls != null) controls.saveNow();  // (the app may not come back: swiped away from recents, killed for memory)
         RuntimeLifecycle.update(false, false);
         super.onPause();
     }
@@ -305,6 +360,24 @@ public final class GameActivity extends NativeActivity implements TouchPad.Host 
             super.surfaceDestroyed(holder);
         } finally {
             RuntimeLifecycle.update(resumed, false);
+        }
+    }
+
+    void setOverlayTouchable(boolean touchable) {
+        overlayTouchable = touchable;
+        updateTouchability(pad, padLp, touchable);
+        updateTouchability(capture, captureLp, touchable);
+    }
+
+    private void updateTouchability(View view, WindowManager.LayoutParams lp, boolean touchable) {
+        if (view == null || lp == null) return;
+        int flags = touchable ? lp.flags & ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                : lp.flags | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        if (flags == lp.flags) return;
+        lp.flags = flags;
+        try {
+            getWindowManager().updateViewLayout(view, lp);
+        } catch (RuntimeException ignored) {
         }
     }
 
@@ -321,6 +394,7 @@ public final class GameActivity extends NativeActivity implements TouchPad.Host 
             } catch (RuntimeException ignored) {
             }
             capture = null;
+            captureLp = null;
             return;
         }
         CaptureButton b = new CaptureButton(this, new CaptureButton.Host() {
@@ -332,7 +406,8 @@ public final class GameActivity extends NativeActivity implements TouchPad.Host 
                 WindowManager.LayoutParams.TYPE_APPLICATION_PANEL,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
                         | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
-                        | overlayAcceleration(),
+                        | overlayAcceleration()
+                        | (overlayTouchable ? 0 : WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE),
                 PixelFormat.TRANSLUCENT);
         lp.token = getWindow().getDecorView().getWindowToken();
         lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
@@ -372,6 +447,7 @@ public final class GameActivity extends NativeActivity implements TouchPad.Host 
             } catch (RuntimeException ignored) {
             }
             capture = null;
+            captureLp = null;
         }
         if (shown) {
             try {
@@ -379,6 +455,7 @@ public final class GameActivity extends NativeActivity implements TouchPad.Host 
             } catch (RuntimeException ignored) {
             }
             shown = false;
+            padLp = null;
         }
         super.onDestroy();
     }
@@ -397,7 +474,7 @@ public final class GameActivity extends NativeActivity implements TouchPad.Host 
         controls.save();
         applyPad();
         pad.setGameFps(gameFps());
-        pad.invalidate();
+        pad.applyLayout();
         showCapture();
         pad.setModsAvailable(luaScripts());
         applyTurbo(true);

@@ -1,4 +1,7 @@
 #include "loader/tdb_lua.h"
+#include "loader/rise_touch.h"
+#include "loader/rise_hud_layout.h"
+#include "loader/rise_menu_pointer.h"
 #include "loader/application_lua.h"
 #include "loader/imports.h"
 #include "loader/live_read.h"
@@ -11,6 +14,7 @@
 #include "loader/mod_ui.h"
 #include "loader/nso.h"
 #include "loader/tdb71.h"
+#include "nnsdk/game_profile.h"
 #include "loader/tls.h"
 #include <algorithm>
 #include <set>
@@ -328,30 +332,36 @@ int find_type(lua_State *L) {
   return lua_error(L);
 }
 
-// Switch 16.0.1 main. Verified on-device against the live TDB and the managed
-// vtable entries for PlayerManager.awake/start/onDestroy/update.
-constexpr size_t update_rva = 0x5b79bbc, instance_rva = 0x2629f0,
-                 find_rva = 0x2b9b9c;
-constexpr size_t update_method = 225661, instance_method = 222817,
-                 find_method = 225669;
 struct PlayerProbe {
   const Module &main;
+  const game_profile::Profile &profile;
   Tdb tdb;
   fs::path script, request;
   uint32_t manager_id, player_id;
+  uint32_t update_method{}, instance_method{}, find_method{};
   std::atomic<unsigned> pending{
       0}; // bit 0: player probe; bit 1: yun data probe
 
-  PlayerProbe(const Module &m, const fs::path &dir)
-      : main(m), tdb(m), script(dir / "player_probe.lua"),
+  PlayerProbe(const Module &m, const game_profile::Profile &p,
+              const fs::path &dir)
+      : main(m), profile(p), tdb(m), script(dir / "player_probe.lua"),
         request(dir / "player.request"),
         manager_id(tdb.find("snow.player.PlayerManager")),
         player_id(tdb.find("snow.player.PlayerBase")) {
+    if (!manager_id || !player_id)
+      throw std::runtime_error("Player probe metadata does not match the build profile");
     auto parent = parent_of(manager_id);
-    if (!manager_id || !player_id ||
-        tdb.method(update_method, manager_id) != "update" ||
-        tdb.method(instance_method, parent) != "get_Instance" ||
-        tdb.method(find_method, manager_id) != "findMasterPlayer")
+    update_method = tdb.lookup_method(manager_id, "update", 0);
+    instance_method = tdb.lookup_method(parent, "get_Instance", 0);
+    find_method = tdb.lookup_method(manager_id, "findMasterPlayer", 0);
+    auto method_name = [&](uint32_t id) {
+      auto owner = read<uint32_t>(tdb.methods, size_t(id) * 12) & id_mask;
+      return tdb.method(id, owner);
+    };
+    if (!parent || !update_method || !instance_method || !find_method ||
+        method_name(update_method) != "update" ||
+        method_name(instance_method) != "get_Instance" ||
+        method_name(find_method) != "findMasterPlayer")
       throw std::runtime_error(
           "Player probe metadata does not match the build profile");
   }
@@ -385,11 +395,12 @@ struct PlayerProbe {
     return read<int32_t>(tdb.methods, index * 12 + 8);
   }
   void validate_live_methods() const {
+    const auto &addresses = profile.player_probe;
     const auto anchor =
-        static_cast<intptr_t>(update_rva) - encoded(update_method);
+        static_cast<intptr_t>(addresses.update.rva) - encoded(update_method);
     if (!encoded(update_method) ||
-        anchor + encoded(instance_method) != instance_rva ||
-        anchor + encoded(find_method) != find_rva)
+        anchor + encoded(instance_method) != addresses.get_instance.rva ||
+        anchor + encoded(find_method) != addresses.find_master_player.rva)
       throw std::runtime_error(
           "Live TDB method offsets do not match the Switch build");
   }
@@ -400,6 +411,11 @@ mod_lua::FrameGc resident_gc;
 std::unique_ptr<lua_State, decltype(&lua_close)> resident_vm(nullptr,
                                                              lua_close);
 std::unique_ptr<rise::ReadFrame> resident_frame;
+std::atomic<bool> resident_mod_ui_present_fallback{false};
+std::atomic<bool> resident_app_entries_installed{false};
+bool resident_app_entries_failed = false;
+std::vector<fs::path> pending_script_directories;
+bool resident_reload_pending = false;
 
 // Windows mods sometimes require a module with different casing from its
 // filename. Keep the ordinary Lua searcher first so exact names always win.
@@ -456,7 +472,15 @@ int pc_module_searcher(lua_State *L) {
   return lua_error(L);
 }
 
-bool load_scripts(lua_State *L, const fs::path &directory) {
+bool load_scripts(lua_State *L, const fs::path &directory,
+                  bool in_ui_frame = false) {
+  if (!in_ui_frame) {
+    if (std::find(pending_script_directories.begin(),
+                  pending_script_directories.end(), directory) ==
+        pending_script_directories.end())
+      pending_script_directories.push_back(directory);
+    return true;
+  }
   std::vector<fs::path> scripts;
   auto roots = directory.filename() == "autorun"
                    ? mod_lua::framework_roots(directory.parent_path())
@@ -481,7 +505,9 @@ bool load_scripts(lua_State *L, const fs::path &directory) {
     auto previous = mod_lua::checkpoint();
     auto previous_events = mod_lua::event_checkpoint(L);
     mod_lua::set_loading_script(path.stem().string());
-    bool failed = luaL_loadfilex(L, path.c_str(), "t") || lua_pcall(L, 0, 0, 0);
+    bool failed = luaL_loadfilex(L, path.c_str(), "t") != LUA_OK;
+    if (!failed)
+      failed = mod_lua::call_ui_callback(L, path.stem().string().c_str()) != LUA_OK;
     mod_lua::set_loading_script({});
     if (failed) {
       const char *error = lua_tostring(L, -1);
@@ -500,6 +526,12 @@ bool load_scripts(lua_State *L, const fs::path &directory) {
 }
 bool initialize_resident(const Module &main, const fs::path &directory,
                          bool run = true) {
+  const auto *profile = game_profile::for_build_id(main.build_id);
+  resident_mod_ui_present_fallback.store(profile && profile->mod_ui_present_fallback);
+  resident_app_entries_installed.store(false);
+  resident_app_entries_failed = false;
+  pending_script_directories.clear();
+  resident_reload_pending = false;
   auto &tdb = *resident_metadata;
   mod_lua::clear_script_errors();
   resident_vm.reset(luaL_newstate());
@@ -574,26 +606,79 @@ void mod_lua::log_message(int priority, const char *message) {
   write_log(priority, message);
 }
 
+bool resident_scripts_pending() {
+  return !pending_script_directories.empty();
+}
+
+void service_resident_scripts() {
+  std::lock_guard lock(mod_lua::lua_mutex());
+  if (!resident_vm || pending_script_directories.empty())
+    return;
+  auto pending = std::move(pending_script_directories);
+  pending_script_directories.clear();
+  bool ok = true;
+  try {
+    for (const auto &directory : pending)
+      ok = load_scripts(resident_vm.get(), directory, true) && ok;
+  } catch (const std::exception &e) {
+    report(e.what(), true);
+    ok = false;
+  }
+  if (resident_reload_pending) {
+    report(ok ? "Lua reload complete"
+              : "Lua reload finished with script errors",
+           !ok);
+    resident_reload_pending = false;
+  }
+}
+
 size_t prepare_player_probe(const Module &main, const fs::path &directory) {
-  constexpr uint8_t build_id[32] = {0x55, 0xd5, 0x0c, 0xa1, 0x80, 0x5e, 0x9c,
-                                    0x5b, 0xba, 0x50, 0x8d, 0x60, 0x1a, 0xdd,
-                                    0x85, 0x2f, 0x25, 0x5a, 0x32, 0xba};
   try {
     if (!resident_vm)
       return 0;
-    if (memcmp(main.build_id, build_id, sizeof(build_id)) != 0)
+    const auto *profile = game_profile::for_build_id(main.build_id);
+    if (!profile || !profile->managed_mod_features_verified)
       throw std::runtime_error("Unsupported main build ID for player probe");
+    const auto &player = profile->player_probe;
+    const auto &managed = profile->managed_runtime;
     const Bytes text(main.base + main.seg_off[0], main.seg_size[0]);
-    if (main.seg_off[0] != 0 || read<uint32_t>(text, 0x6b61f2c) != 0xa9ba6ffc ||
-        read<uint32_t>(text, 0x6b621cc) != 0xf8687928 ||
-        read<uint32_t>(text, update_rva) != 0xd10103ff ||
-        read<uint32_t>(text, instance_rva) != 0xf00920a8 ||
-        read<uint32_t>(text, find_rva) != 0xf9405428)
+    auto matches = [&](game_profile::CodeAddress address) {
+      return address.rva <= text.size() &&
+             text.size() - address.rva >= sizeof(uint32_t) &&
+             read<uint32_t>(text, address.rva) == address.first_instruction;
+    };
+    auto in_text = [&](game_profile::CodeAddress address) {
+      return address.rva >= main.seg_off[0] &&
+             address.rva - main.seg_off[0] <= main.seg_size[0] &&
+             main.seg_size[0] - (address.rva - main.seg_off[0]) >=
+                 sizeof(uint32_t);
+    };
+    auto matches_code = [&](game_profile::CodeAddress address) {
+      return in_text(address) &&
+             (!address.first_instruction || matches(address));
+    };
+    auto in_image = [&](uint32_t address) {
+      return address <= main.size && main.size - address >= sizeof(uintptr_t);
+    };
+    if (main.seg_off[0] != 0 || !matches_code(managed.invoke) ||
+        !matches_code(managed.signature_lookup) ||
+        !matches_code(managed.retain) || !matches_code(managed.release) ||
+        !matches_code(managed.new_string) ||
+        !matches_code(managed.allocate_object) ||
+        !matches_code(player.update) || !matches_code(player.get_instance) ||
+        !matches_code(player.find_master_player) ||
+        !in_image(managed.signature_table_pointer) ||
+        !in_image(managed.vm_context_pointer))
       throw std::runtime_error(
           "Player probe entry points differ from the verified NS build");
-    player_probe = std::make_unique<PlayerProbe>(main, directory);
+    if (!in_image(profile->live.scene_manager_pointer) ||
+        !in_image(profile->live.runtime_type_pointer) ||
+        !in_image(profile->live.native_type_registry) ||
+        !matches_code(profile->live.motion_node_lookup))
+      throw std::runtime_error("Live feature addresses differ from the build profile");
+    player_probe = std::make_unique<PlayerProbe>(main, *profile, directory);
     report("PlayerManager.update probe ready");
-    return update_rva;
+    return player.update.rva;
   } catch (const std::exception &e) {
     report(e.what(), true);
     return 0;
@@ -627,9 +712,11 @@ void on_player_update(uintptr_t context, uintptr_t manager) {
         throw std::runtime_error("Engine thread context mismatch");
       resident_frame = std::make_unique<rise::ReadFrame>(rise::ReadFrame{
           p.main, *resident_metadata, 0, 0,
-          p.main.addr(update_rva) - p.encoded(update_method), true});
+          p.main.addr(p.profile.player_probe.update.rva) -
+              p.encoded(p.update_method), true});
       open_live_read(resident_vm.get(), *resident_frame);
-      mod_lua::install_app_entries(p.main, *resident_metadata);
+      if (!mod_lua::install_app_entries(p.main, *resident_metadata))
+        throw std::runtime_error("via.Application not initialized");
       load_scripts(resident_vm.get(), p.script.parent_path() / "autorun");
       auto live = p.script.parent_path() / "live";
       if (fs::exists(live))
@@ -640,6 +727,12 @@ void on_player_update(uintptr_t context, uintptr_t manager) {
     }
   });
   rise::drain_managed_releases();
+  rise_touch::update(p.main, p.tdb, context, manager,
+      p.main.addr(p.profile.player_probe.update.rva) - p.encoded(p.update_method));
+  rise_hud_layout::update(p.main, p.tdb, context, manager,
+      p.main.addr(p.profile.player_probe.update.rva) - p.encoded(p.update_method));
+  rise_menu_pointer::update(p.main, p.tdb, context, manager,
+      p.main.addr(p.profile.player_probe.update.rva) - p.encoded(p.update_method));
   if (!p.pending.load(std::memory_order_relaxed))
     return;
   unsigned pending = p.pending.exchange(0);
@@ -673,9 +766,10 @@ void on_player_update(uintptr_t context, uintptr_t manager) {
       if (fs::exists(dir / "live"))
         ok = load_scripts(resident_vm.get(), dir / "live") && ok;
       mod_lua::load_object_explorer(resident_vm.get(), *resident_metadata);
-      report(ok ? "Lua reload complete"
-                : "Lua reload finished with script errors",
-             !ok);
+      if (ok)
+        resident_reload_pending = true;
+      else
+        report("Lua reload finished with script errors", true);
     } catch (const std::exception &e) {
       report(e.what(), true);
     }
@@ -701,8 +795,10 @@ void on_player_update(uintptr_t context, uintptr_t manager) {
     if (!L)
       throw std::runtime_error("Could not create player probe Lua state");
     luaL_openlibs(L);
-    rise::ReadFrame frame{p.main, p.tdb, context, manager,
-                          p.main.addr(update_rva) - p.encoded(update_method)};
+    rise::ReadFrame frame{
+        p.main, p.tdb, context, manager,
+        p.main.addr(p.profile.player_probe.update.rva) -
+            p.encoded(p.update_method)};
     open_live_read(L, frame);
     mod_lua::open_values(L);
     auto autorun = (p.script.parent_path() / "autorun").string();
@@ -727,7 +823,11 @@ void on_player_update(uintptr_t context, uintptr_t manager) {
 extern "C" JNIEXPORT jint JNICALL Java_io_github_iamwilmar_mhriseport_ModUi_nativeRuntime(JNIEnv *, jclass) {
   std::unique_lock lock(mod_lua::lua_mutex(), std::try_to_lock);
   if (!lock.owns_lock()) return 2;  // (a script is running right now)
-  return !resident_vm ? 0 : !resident_frame ? 1 : 2;
+  if (!resident_vm) return 0;
+  return resident_frame || resident_app_entries_installed.load() ||
+                 resident_mod_ui_present_fallback.load()
+             ? 2
+             : 1;
 }
 
 extern "C" JNIEXPORT jbyteArray JNICALL
@@ -776,4 +876,24 @@ bool run_tdb_autorun(const Module &main, const fs::path &directory) {
     report(e.what(), true);
     return false;
   }
+}
+
+void service_resident_mod_ui_frame(const Module &main) {
+  if (!resident_mod_ui_present_fallback.load())
+    return;
+  std::lock_guard lock(mod_lua::lua_mutex());
+  if (!resident_vm || !resident_mod_ui_present_fallback.load())
+    return;
+  if (resident_metadata && !resident_app_entries_failed) {
+    try {
+      if (mod_lua::install_app_entries(main, *resident_metadata)) {
+        resident_app_entries_installed.store(true);
+        resident_mod_ui_present_fallback.store(false);
+      }
+    } catch (const std::exception &e) {
+      resident_app_entries_failed = true;
+      report(e.what(), true);
+    }
+  }
+  mod_lua::service_ui_frame();
 }

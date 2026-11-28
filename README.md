@@ -52,10 +52,10 @@ The log (`log.txt` in the data folder) says what the port picked for your phone.
 
 ## What you need
 
-- **The game files of version 16.0.1**, already extracted on your own console, as plain folders:
-  - **ExeFS** — the folder with `main`, `main.npdm`, `sdk`, … of the game *with update 16.0.1 applied*
-    (the app checks the build ID of `main`: `55d50ca1805e9c5bba508d601add852f255a32ba`).
-  - **RomFS** — the game's RomFS with the same update applied.
+- **One supported game profile**, already extracted from your own console as plain folders:
+  - **US 16.0.1** — ExeFS `main` build ID `55d50ca1805e9c5bba508d601add852f255a32ba`; RomFS update marker `re_chunk_000.pak.patch_015.pak`.
+  - **Japan 16.0.2** — ExeFS `main` build ID `d2fd97779381fb9a836c674192d0133adbf4acac`; RomFS update marker `re_chunk_000.pak.patch_016.pak`.
+  The launcher checks the ExeFS title ID and build ID together, then requires that profile's RomFS marker. JP's build-specific 60 FPS clock is enabled with runtime signature checks; its other address-specific options stay disabled. Gameplay has not been verified on an Android device.
 - **DLC (optional, e.g. Sunbreak):** the RomFS of each DLC you own, each in its own folder. Keep the DLC title ID in the
   folder name as your extraction tool named it (for example `... (0100B04011743001) ...`): that is how the app tells the DLC
   apart. Folders named `aoc/<index>` also work.
@@ -72,12 +72,12 @@ about the app itself are always welcome in the issues; just please don't share o
    it yourself, below) and install it on the device.
 2. Copy your extracted game folders to the device, anywhere you like (for example one folder `MHRise` with the ExeFS
    and RomFS folders inside).
-3. Open the app, grant *All files access*, browse to that folder with the touch screen or the d-pad and choose
-   **Use this folder**. The app checks that the files are this game, the right version and not encrypted. It only reads
-   that folder.
-4. Choose a **data folder**: where the port keeps your saves, the shader cache, `log.txt` and its settings. It can be any
-   folder (*New folder here* makes one), or the game folder itself if you'd rather keep everything together.
-5. Press **Start game**. From then on the app starts the game directly; to change either folder, switch on
+3. Open the app, grant *All files access*, browse to that profile's folder with the touch screen or the d-pad and choose
+   **Use this folder**. The app identifies the version from its ExeFS and checks the matching RomFS update marker; it only
+   reads those folders. Use **Version** on the setup screen to switch between US and Japan profiles.
+4. Choose a **separate data folder for each profile**: saves, shader cache, `log.txt` and settings are isolated. You may use
+   the game folder itself for that profile if it is writable, but do not point both profiles at the same data folder.
+5. Press **Start game**. From then on the app starts the selected profile directly; to change either folder, switch on
    *Change folder* in the settings panel (see below) or open the app twice in a row (within ten seconds). Changing the
    data folder copies your saves and settings to the new one (the old copy stays until you delete it).
 
@@ -269,8 +269,11 @@ touches, what each GPU and driver needs, every fix with its cause, and the debug
 
 ## Building
 
-Requirements (macOS or Linux): Android SDK with **NDK 28.2.13676358**, build-tools 35.0.0 and platform android-33; a JDK
-(17 or newer); CMake ≥ 3.22; Python 3; git, curl and zip.
+Requirements: macOS or Linux, or Windows via Git Bash. All platforms need Android SDK with **NDK 28.2.13676358**,
+build-tools 35.0.0 and platform android-33; a JDK (17 or newer); CMake ≥ 3.22; Python 3; git and curl. Windows
+Git Bash builds use Ninja by default (or set `CMAKE_GENERATOR` explicitly); FFmpeg builds also need the Visual Studio
+x64 C++ tools, so start Git Bash from an x64 Native Tools Command Prompt. `zip` is optional because Python provides
+the archive fallback.
 
 ```bash
 tools/setup.sh       # once: fetches the pinned third-party sources (Eden's shader recompiler, sirit, fmt, Boost…)
@@ -280,7 +283,8 @@ adb install -r build/mhriseport.apk
 
 `LUA_LAB=1 tools/build_apk.sh` adds the Lua runtime for mods (CMake fetches Lua, Dear ImGui, FreeType and JSON for
 Modern C++, and the build fetches libarchive-android for rar/7z archives); the CI builds and the releases are made that
-way. `tools/build_ffmpeg.sh` first gives it FFmpeg's MP4 demuxer for some of the cutscenes.
+way. `tools/build_apk.sh` builds the small, checksum-pinned FFmpeg MP4 demuxer automatically for cutscenes; set
+`FFMPEG=0` only for a build that intentionally omits video fallback support.
 
 `ANDROID_HOME` selects the SDK (default `~/Library/Android/sdk`). The APK is signed with the Android debug key unless you
 pass `KEYSTORE=… KS_PASS=…`. `RELEASE=1` makes the build for players: `-O3` without debug info, unused code and duplicate

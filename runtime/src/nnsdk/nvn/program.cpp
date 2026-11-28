@@ -33,6 +33,7 @@
 #include "nnsdk/nvn/flags.h"
 #include "nnsdk/nvn/objects.h"
 #include "nnsdk/nvn/spirv_cache.h"
+#include "nnsdk/nvn/shadow_control.h"
 #include "nvn_shader.h"
 #include "nvn_traductor_huella.h"  // NVN_TRADUCTOR_HUELLA (la genera runtime/recompiler/CMakeLists.txt)
 
@@ -298,30 +299,6 @@ bool translation_key(const nvn::ProgramStage& stage, size_t bound, const nvnshad
     return true;
 }
 
-// bound: hasta dónde se puede leer el código; 0, el final de su memory pool (la precarga traduce una copia suya).
-// El driver propio de Qualcomm en una Adreno de la serie 7 u 8 ("Adreno (TM) 730"; Turnip dice "Turnip Adreno (TM) …")
-bool qualcomm_7xx_stock() {
-    static const bool yes = [] {
-        nvn::VkContext* c = nvn::vk();
-        if (!c || c->props.vendorID != 0x5143) return false;
-        const char* name = c->props.deviceName;
-        // By the driver's id when it tells us: some Turnip builds for the A8xx keep Qualcomm's name ("Adreno (TM) 830v1"),
-        // and took the stock driver's workaround, which cost every shader its fixed sampler (no shadows on the A8xx).
-        VkPhysicalDeviceDriverProperties driver{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
-        VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &driver};
-        if (vkGetPhysicalDeviceProperties2) vkGetPhysicalDeviceProperties2(c->gpu, &p2);
-        const bool stock = driver.driverID ? driver.driverID == VK_DRIVER_ID_QUALCOMM_PROPRIETARY
-                                           : strncmp(name, "Adreno", 6) == 0;
-        const char* digits = strpbrk(name, "0123456789");
-        const bool newer = digits && (digits[0] == '7' || digits[0] == '8');
-        if (stock && newer)
-            NVN_LOG("bindless arrays: %s on Qualcomm's driver, off by default (<datos>/bindless_arrays turns them on)\n",
-                    name);
-        return stock && newer;
-    }();
-    return yes;
-}
-
 // safe: el nivel de traducción prudente (nvn::safe_variant; 0, la de siempre). input_types: los de los atributos de un
 // vertex shader (nvnshader::Options; nvn::vertex_variant)
 bool translate_stage(nvn::ProgramStage& out, uint64_t previous_stores = ~0ull, int input_topology = 0, size_t bound = 0,
@@ -442,14 +419,9 @@ bool translate_stage(nvn::ProgramStage& out, uint64_t previous_stores = ~0ull, i
         options.nonuniform_indexing = c->nonuniform_sampled && !NVN_FLAG("no_nonuniform");
         options.multi_viewport = c->multi_viewport;
     }
-    // Bindless de los uniform buffers del juego (arrays hasta el final del cbuf, máscara y sampler fijo del handle; ver
-    // nvnshader::Options). <datos>/no_bindless_arrays al traducir (al arrancar): como antes; los arrays que ya hacía Eden
-    // siguen en el set 1. <datos>/no_bindless apaga la resolución en vivo.
-    // Auto: sin ellos con el driver propio de Qualcomm en las Adreno 7xx y posteriores (Turnip se presenta como "Turnip
-    // Adreno"): el 512.863 de una Adreno 730 rechazaba (VK_ERROR_UNKNOWN) casi todos los pixel shaders que indexan esos
-    // arrays, el 94 % de los que fallaban frente al 55 % de todos, con NonUniform o sin él. En la Adreno 650 (512.746),
-    // donde se hicieron, van bien. <datos>/bindless_arrays: con ellos siempre (el menú de opciones: Gráficos).
-    options.bindless_arrays = !NVN_FLAG("no_bindless_arrays") && (NVN_FLAG("bindless_arrays") || !qualcomm_7xx_stock());
+    // Shadow samplers use the bindless translation path on this port. Both are chosen at shader translation time.
+    static const bool shadow_bindless = nvn::shadow_control::bindless_arrays(NVN_FLAG("no_shadows"));
+    options.bindless_arrays = shadow_bindless;
     // Memoria compartida privada de cada invocación (spill del compilador de NVN) a memoria local: el skinning de la cara
     // (793657b4f1e65631) salía NaN en el Adreno con esos stores a Workgroup en los casos de su switch.
     // <datos>/no_private_shared al traducir (al arrancar): se queda en Workgroup, como antes.

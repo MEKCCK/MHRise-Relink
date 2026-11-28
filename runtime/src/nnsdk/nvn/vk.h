@@ -36,6 +36,7 @@ struct VkContext {
     bool vertex_input_dynamic_state = false;
     bool depth_bias_clamp = false;  // the depthBiasClamp feature (without it the clamp of a depth bias must be 0)  // la feature multiViewport (vk.cpp): los shaders que la usan, sin ella si no está
     uint32_t max_custom_border_samplers = 0;
+    PFN_vkCmdSetDepthBias2EXT set_depth_bias2 = nullptr;
     // VK_KHR_draw_indirect_count: los multi-draw de NVN con el número de draws en la GPU (nulos sin la extensión).
     PFN_vkCmdDrawIndexedIndirectCountKHR draw_indexed_indirect_count = nullptr;
     PFN_vkCmdDrawIndirectCountKHR draw_indirect_count = nullptr;

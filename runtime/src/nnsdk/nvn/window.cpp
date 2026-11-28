@@ -27,6 +27,7 @@
 #include "nnsdk/nvn/nvn.h"
 #include "nnsdk/nvn/objects.h"
 #include "nnsdk/runtime.h"
+#include "nnsdk/graphics_profile.h"
 
 namespace {
 
@@ -298,33 +299,25 @@ private:
 };
 LsfgPacer g_lsfg_pacer;
 
-// El reloj de MH Rise (16.0.1), en el objeto de via.Application (App = *(main+0x12950348)). Su bucle principal
-// (main+0x6b047c0) mide cada vuelta con GetSystemTick, ejecuta el frame (main+0x6b03fa4) y luego ESPERA (sleep de 1 ms,
-// y girando los últimos 2 ms) hasta que hayan pasado App+0x430 / App+0x434 frames de 60 Hz: base 60 y MaxFps 30 en
-// juego (main+0x3600f04 pone MaxFps 60 u 30 y el intervalo 1 o 2 de la ventana a la vez; las cargas van a 60). El paso es
-// variable (App+0x441, isFixedFrameRate, a 0): dt = lo medido en frames de 60 Hz (como mucho 8, App+0x438; más de 50,
-// App+0x43c, vuelve a 1) en App+0x41c, y en segundos en App+0x424; App+0x420 = ms de la vuelta anterior. O sea: entre
-// 7,5 y 60 fps el juego va a su velocidad (no a cámara lenta como NieR), pero forzar el intervalo 1 al presentar no
-// basta para 60: el limitador del juego seguía en 30. Con <datos>/60fps se le pone MaxFps 60 en cada present (el juego lo
-// vuelve a poner en 30 al cambiar de escena) y al quitarlo se le devuelve lo suyo.
-constexpr size_t kAppPointer = 0x12950348;      // via.Application* (dato de main)
-constexpr size_t kLimiterLoad = 0x6b04828;      // ldr s1, [x19, #0x434]: el MaxFps que lee el limitador
-constexpr uint32_t kLimiterLoadCode = 0xBD443661;
+// App+0x430/+0x434 son la base de 60 Hz y MaxFps. El limitador y el puntero de via.Application se
+// seleccionan por build ID; esta puerta estrecha habilita solo el reloj FPS, no el resto de offsets del juego.
 struct GameClock {  // App+0x41c..0x434
     float dt60, frame_ms, dt, unused[2], base, max_fps;
 };
 static_assert(sizeof(GameClock) == 0x434 + 4 - 0x41c);
 
 GameClock* game_clock() {
+    static const auto* profile = game_profile::for_build_id(nnsdk::host().main_build_id);
     static const uint8_t* base = nnsdk::host().main_base;
     static const bool known = [] {
-        const bool ok = base && nnsdk::host().main_size > kAppPointer + 8 &&
-                        *reinterpret_cast<const uint32_t*>(base + kLimiterLoad) == kLimiterLoadCode;
-        NVN_LOG("reloj del juego: %s\n", ok ? "MH Rise 16.0.1 (App en main+0x12950348)" : "no es el main conocido: sin tocar MaxFps");
+        const auto& h = nnsdk::host();
+        const bool ok = profile && game_profile::matches_game_clock(
+            *profile, base, h.main_text_size, h.main_size);
+        NVN_LOG("reloj del juego: %s\n", ok ? profile->id : "sin mapa FPS verificado");
         return ok;
     }();
     if (!known) return nullptr;
-    const uint64_t app = *reinterpret_cast<const volatile uint64_t*>(base + kAppPointer);
+    const uint64_t app = *reinterpret_cast<const volatile uint64_t*>(base + profile->fps_app_pointer);
     if (!app) return nullptr;  // aún sin via.Application
     auto* c = reinterpret_cast<GameClock*>(app + 0x41c);
     return c->base == 60.0f ? c : nullptr;
@@ -347,12 +340,7 @@ GameClock* game_clock() {
 // profundidad y el resto de la escena ya son de 1280x720, así que el ratio puede subir hasta llenarla. <datos>/resolution_576,
 // resolution_648 o resolution_720: la escena a 1024x576, 1152x648 o 1280x720 (720p de verdad, sin escalar del juego), y
 // la dinámica baja desde ahí con los mismos pasos. Sin ninguno, 960x540 como el juego.
-constexpr size_t kRendererPointer = 0x12950538;  // via.render.Renderer* (dato de main)
 constexpr size_t kRateField = 0x1a78;
-constexpr size_t kRateSetter = 0x78a0ea0;  // set_ImageQualityRate: adrp/ldr del Renderer y str s0, [x8, #0x1a78]
-constexpr uint32_t kRateSetterCode[3] = {0x90058588, 0xF9429D08, 0xBD1A7900};
-constexpr size_t kRateLoad = 0x7936e20;  // ldr s1, [x8, #0x1a78] en la actualización de RenderOutput
-constexpr uint32_t kRateLoadCode = 0xBD5A7901;
 constexpr float kRates[] = {1.0f, 0.93334f, 0.86667f, 0.80001f, 0.73334f};  // un poco por encima: floor no pierde un píxel
 constexpr int kLevels = static_cast<int>(std::size(kRates));
 
@@ -387,18 +375,15 @@ struct DynamicResolution {
 DynamicResolution g_dynres;
 
 volatile float* game_quality_rate() {
+    static const auto* profile = graphics_profile::for_build_id(nnsdk::host().main_build_id);
     static const uint8_t* base = nnsdk::host().main_base;
     static const bool known = [] {
-        const auto* code = reinterpret_cast<const uint32_t*>(base + kRateSetter);
-        const bool ok = base && nnsdk::host().main_size > kRendererPointer + 8 && code[0] == kRateSetterCode[0] &&
-                        code[1] == kRateSetterCode[1] && code[2] == kRateSetterCode[2] &&
-                        *reinterpret_cast<const uint32_t*>(base + kRateLoad) == kRateLoadCode;
-        NVN_LOG("resolución dinámica: %s\n", ok ? "MH Rise 16.0.1 (Renderer en main+0x12950538, ImageQualityRate en +0x1a78)"
-                                                : "no es el main conocido: sin tocar la resolución");
+        const bool ok = profile && graphics_profile::matches_quality(*profile, base, nnsdk::host().main_size);
+        NVN_LOG("dynamic resolution: %s\n", ok ? "build/address checks passed" : "unknown code: leaving resolution alone");
         return ok;
     }();
     if (!known) return nullptr;
-    const uint64_t renderer = *reinterpret_cast<const volatile uint64_t*>(base + kRendererPointer);
+    const uint64_t renderer = *reinterpret_cast<const volatile uint64_t*>(base + profile->renderer);
     return renderer ? reinterpret_cast<volatile float*>(renderer + kRateField) : nullptr;
 }
 
@@ -775,6 +760,11 @@ void nvn::present(Window& w, int index) {
     // entre 1 y 2 por frame): a 60 va a su velocidad, y por debajo de 30 a cámara lenta (eso es NieR; MH Rise mide su
     // paso, ver GameClock). Con <datos>/60fps se fuerza el intervalo 1 (y, en MH Rise, MaxFps 60). Sin el lock del
     // ejecutor: dormido con él, los hilos del juego que esperaban un sync se quedaban parados hasta 33 ms.
+    const auto& host = nnsdk::host();
+    if (const auto* profile = game_profile::for_build_id(host.main_build_id);
+        profile && profile->mod_ui_present_fallback && host.service_mod_ui_frame) {
+        host.service_mod_ui_frame();
+    }
     {
         using clock = std::chrono::steady_clock;
         static clock::time_point next = clock::now();

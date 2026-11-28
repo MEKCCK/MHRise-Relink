@@ -1,0 +1,114 @@
+#include "loader/rise_hud_layout.h"
+#include "loader/application_lua.h"
+#include "loader/live_read.h"
+#include "loader/lua_values.h"
+#include <android/log.h>
+#include <array>
+#include <atomic>
+#include <bit>
+#include <chrono>
+#include <cmath>
+#include <lua.hpp>
+#include <memory>
+#include <mutex>
+#include <string>
+
+namespace rise_hud_layout {
+namespace {
+std::array<std::atomic<uint64_t>, 4> positions{};
+std::atomic<uint64_t> revision{0}, applied_revision{0};
+std::atomic<int64_t> next_check{0};
+std::atomic<bool> started{false};
+constexpr char transform[] =
+#include "rise_hud_transform.lua.h"
+;
+constexpr char map_script[] =
+#include "rise_map_layout.lua.h"
+;
+constexpr char item_script[] =
+#include "rise_item_layout.lua.h"
+;
+constexpr char wirebug_script[] =
+#include "rise_wirebug_layout.lua.h"
+;
+constexpr char weapon_scroll_script[] =
+#include "rise_weapon_scroll_layout.lua.h"
+;
+struct Runtime {
+    rise::ReadFrame frame;
+    std::unique_ptr<lua_State, decltype(&lua_close)> vm{luaL_newstate(), lua_close};
+    int functions[4];
+    bool active[4]{};
+    std::string errors[4];
+    Runtime(const Module &main, rise::Tdb &db, uintptr_t context, uintptr_t manager, uintptr_t base)
+        : frame{main, db, context, manager, base} {
+        if (!vm) throw std::runtime_error("HUD layout runtime allocation failed");
+        auto *L = vm.get();
+        luaL_requiref(L, "_G", luaopen_base, 1); lua_pop(L, 1);
+        mod_lua::open_values(L);
+        rise::open_live_read(L, frame);
+        auto load = [&](const char *source) {
+            if (luaL_loadstring(L, source) || lua_pcall(L, 0, 1, 0))
+                throw std::runtime_error(lua_tostring(L, -1) ? lua_tostring(L, -1) : "HUD layout script failed");
+        };
+        load(transform); lua_setglobal(L, "create_hud_transform");
+        load(map_script); functions[0] = luaL_ref(L, LUA_REGISTRYINDEX);
+        load(item_script); functions[1] = luaL_ref(L, LUA_REGISTRYINDEX);
+        load(wirebug_script); functions[2] = luaL_ref(L, LUA_REGISTRYINDEX);
+        load(weapon_scroll_script); functions[3] = luaL_ref(L, LUA_REGISTRYINDEX);
+    }
+};
+}
+void position(int part, float x, float y) {
+    if (part < 0 || part >= 4 || !std::isfinite(x) || !std::isfinite(y) ||
+        x < -1 || x > 1 || y < -1 || y > 1) return;
+    const std::array<float, 2> pair{x == 0 ? 0.f : x, y == 0 ? 0.f : y};
+    const auto value = std::bit_cast<uint64_t>(pair);
+    if (positions[part].exchange(value) != value) revision.fetch_add(1);
+}
+void update(const Module &main, rise::Tdb &db, uintptr_t context, uintptr_t manager, uintptr_t base) {
+    static thread_local bool updating = false;
+    if (updating || !context || !manager) return;
+    static std::unique_ptr<Runtime> runtime;
+    if (!started.load() && std::all_of(positions.begin(), positions.end(), [](const auto &p) { return !p.load(); })) return;
+    using Clock = std::chrono::steady_clock;
+    const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count();
+    if (now < next_check.load() && revision.load() == applied_revision.load()) return;
+    std::unique_lock lock(mod_lua::lua_mutex(), std::try_to_lock);
+    if (!lock.owns_lock()) return;
+    struct Guard { bool &flag; Guard(bool &v) : flag(v) { flag = true; } ~Guard() { flag = false; } } entered(updating);
+    const auto version = revision.load();
+    std::array<uint64_t, 4> requested{};
+    for (int i = 0; i < 4; ++i) requested[i] = positions[i].load();
+    if (now < next_check.load() && version == applied_revision.load()) return;
+    next_check.store(now + 250);
+    applied_revision.store(version);
+    try {
+        if (!runtime) runtime = std::make_unique<Runtime>(main, db, context, manager, base);
+        started.store(true);
+        auto &r = *runtime;
+        r.frame.context = context; r.frame.manager = manager;
+        auto *L = r.vm.get();
+        for (int i = 0; i < 4; ++i) {
+            if (!requested[i] && !r.active[i]) continue;
+            const auto pair = std::bit_cast<std::array<float, 2>>(requested[i]);
+            lua_rawgeti(L, LUA_REGISTRYINDEX, r.functions[i]);
+            lua_pushnumber(L, pair[0]); lua_pushnumber(L, pair[1]);
+            if (lua_pcall(L, 2, 1, 0)) {
+                const char *text = lua_tostring(L, -1);
+                const std::string message = text ? text : "Non-string HUD layout error";
+                if (message != r.errors[i]) {
+                    static constexpr const char *names[] = {"map", "items", "wirebug", "weapon scroll"};
+                    __android_log_print(ANDROID_LOG_ERROR, "RiseHudLayout", "%s: %s", names[i], message.c_str());
+                    r.errors[i] = message;
+                }
+            } else r.active[i] = lua_toboolean(L, -1);
+            lua_pop(L, 1);
+        }
+        lua_gc(L, LUA_GCSTEP, 32);
+    } catch (const std::exception &e) {
+        __android_log_print(ANDROID_LOG_ERROR, "RiseHudLayout", "%s", e.what());
+        runtime.reset(); next_check.store(now + 1000);
+    }
+}
+}

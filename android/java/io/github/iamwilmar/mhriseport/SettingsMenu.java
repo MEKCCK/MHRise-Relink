@@ -297,6 +297,10 @@ final class SettingsMenu {
     }
 
     private void buildGraphics() {
+        flag(tr("MHGU Vulkan display adaptation", "MHGU Vulkan 显示适配"),
+                tr("Use MHGU's NVN viewport and scissor rules adapted to Rise's Vulkan renderer. Independent of touch features.",
+                        "将 MHGU 的 NVN 视口、深度范围与裁剪边界规则适配到 Rise Vulkan 渲染器；独立于触控功能，可单独关闭。"),
+                "no_mhgu_display", true);
         header(tr("Effects", "特效"));
         flag(tr("Shadows", "阴影"),
                 tr("Those of the hunters, monsters and scenery. Off, the shadow maps aren't drawn: less work for a weak "

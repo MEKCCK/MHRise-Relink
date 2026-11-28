@@ -26,7 +26,8 @@ return function(action, playing)
         for i = 0, count - 1 do
             local entry = list:call('get_Item(System.Int32)', i)
             local enemy = entry and entry:get_field('_RefEnemy')
-            if enemy and enemy:call('get_isBossEnemy()') and not enemy:call('isDieBehaviorActive()') then
+            if enemy and entry:get_field('_TargetPossibleType') == 2
+                    and enemy:call('get_isBossEnemy()') and not enemy:call('isDieBehaviorActive()') then
                 choices[#choices + 1] = enemy
             end
         end

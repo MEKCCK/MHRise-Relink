@@ -30,9 +30,10 @@ int main() {
             IsPlayerAllInputDisable=function(s) return s.blocked end,
             isMenuFullOpen=function(s) return s.menu end, isOpenHud=function(s) return s.hud end,
             get_refGuiItemPouchWindow=function(s) return object{isOpen=function() return s.pouch.open end} end}
-        enemies = {object{address=10}, object{address=20}, object{address=30}}
+        enemies = {object{address=10}, object{address=20}, object{address=30}, object{address=40, targetPossible=1}}
         list = object{get_Count=function() return #enemies end, get_Item=function(_,i)
-            return object{_RefEnemy=enemies[i+1]}
+            local enemy = enemies[i+1]
+            return object{_RefEnemy=enemy, _TargetPossibleType=enemy.targetPossible or 2}
         end}
         target = object{address=100, mode=1, current=nil,
             GetTargetEnemy=function(s) return s.current end,
@@ -72,6 +73,7 @@ int main() {
         target.current={get_address=function() return 99 end} -- A stale non-null getter must also use our last selection.
         assert(target_lock(1,true) and target.current==enemies[3])
         assert(not target_lock(1,true) and target.current==nil and target.mode==1)
+        enemies[4]=nil -- The non-targetable entry was skipped; keep later fixtures contiguous.
         assert(target_lock(1,true))
         assert(not target_lock(2,true) and target.current==nil and target.mode==1)
         assert(not target_lock(1,false) and target.current==nil)

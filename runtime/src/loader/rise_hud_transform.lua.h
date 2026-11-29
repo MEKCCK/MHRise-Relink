@@ -4,7 +4,7 @@ return function()
     local function finite(v) return v ~= nil and v == v and v > -1e30 and v < 1e30 end
     return function(target, dx, dy, screenView)
         if not finite(dx) or not finite(dy) then return owner ~= nil end
-        if not target then owner, scaleOwner = nil, nil; return false end
+        if not target then return false end
         if owner == nil and dx == 0 and dy == 0 then return false end
         screenView = screenView or target
         local address, sizeAddress = target:get_address(), screenView:get_address()

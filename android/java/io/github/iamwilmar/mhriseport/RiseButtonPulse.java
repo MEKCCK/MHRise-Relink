@@ -2,7 +2,7 @@ package io.github.iamwilmar.mhriseport;
 
 // Item selection holds L before the A/Y edge; every command has a released interval.
 final class RiseButtonPulse {
-    private final long[] queue = new long[8];
+    private final long[] queue = new long[32];
     private int head, size;
     private long started = -1;
 

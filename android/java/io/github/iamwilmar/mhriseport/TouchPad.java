@@ -184,6 +184,7 @@ final class TouchPad extends View {
         int dirs;         // la cruceta: los brazos
         float dx, dy;     // en edición: la distancia del dedo al centro del control
         boolean camera;   // a swipe on the game: it moves the right stick
+        boolean buttonCameraCandidate;
         boolean itemBar, itemPouch;
         boolean menu;
         float lastX, lastY;
@@ -199,15 +200,16 @@ final class TouchPad extends View {
     private final Finger[] fingers = new Finger[MAX_FINGERS];
     private long pulse;  // L3 / R3 de un toque corto en un stick, unos instantes
     private final RiseButtonPulse itemBarInput = new RiseButtonPulse();
-    private final RiseButtonPulse menuInput = new RiseButtonPulse();
     private final RiseItemBarTouch itemBarTouch = new RiseItemBarTouch();
-    private final RiseMenuTouch menuTouch = new RiseMenuTouch();
+    private final RiseMenuPointerTouch menuPointerTouch = new RiseMenuPointerTouch();
     private final RiseItemPouchTouch itemPouchTouch = new RiseItemPouchTouch();
+    private final RiseButtonCameraSwipe buttonCameraSwipe = new RiseButtonCameraSwipe();
     private final RiseAutoZr autoZr = new RiseAutoZr();
     private final RiseTargetLock targetLock = new RiseTargetLock();
     private final RiseFloatingStick floatingStick = new RiseFloatingStick();
     private final RiseTouchOutput output = new RiseTouchOutput();
-    private static final Ctl[] HUD_PARTS = {Ctl.HUD_MAP, Ctl.HUD_ITEMS, Ctl.HUD_WIREBUG, Ctl.HUD_SCROLL};
+    private static final Ctl[] HUD_PARTS = {Ctl.HUD_MAP, Ctl.HUD_ITEMS, Ctl.HUD_WIREBUG, Ctl.HUD_SCROLL,
+            Ctl.HUD_RADIAL, Ctl.HUD_SHORTCUT};
     private final float[] publishedHud = new float[HUD_PARTS.length * 2];
     private float gameContentRight = 1;
     private int gameState = RiseGameState.MENU;
@@ -227,10 +229,10 @@ final class TouchPad extends View {
     private void pollGameState() {
         int next = host.gameTouchState();
         if (((next ^ gameState) & (RiseGameState.MENU | RiseGameState.HUNT_HUD | RiseGameState.ITEM_POUCH)) != 0) {
+            buttonCameraSwipe.cancel();
             itemBarInput.cancel();
-            menuInput.cancel();
             itemBarTouch.cancel();
-            menuTouch.cancel();
+            menuPointerTouch.cancel();
             itemPouchTouch.cancel();
             host.menuPoint(2, 0, 0);
             host.itemPouchPoint(2, 0, 0);
@@ -241,6 +243,7 @@ final class TouchPad extends View {
                 if (f.camera) rx = ry = 0;
                 f.id = -1;
                 f.hud = f.menu = f.itemBar = f.itemPouch = f.camera = false;
+                f.buttonCameraCandidate = false;
             }
         }
         if (((next ^ gameState) & RiseGameState.TARGET_LOCKED) != 0) invalidate();
@@ -306,7 +309,9 @@ final class TouchPad extends View {
             case HUD_MAP: return RiseMapLayout.HOME_X;
             case HUD_ITEMS: return RiseItemBarLayout.HOME_X;
             case HUD_WIREBUG: return RiseWirebugLayout.HOME_X;
-            default: return RiseWeaponScrollLayout.HOME_X;
+            case HUD_SCROLL: return RiseWeaponScrollLayout.HOME_X;
+            case HUD_RADIAL: return RiseRadialLayout.HOME_X;
+            default: return RiseShortcutLayout.HOME_X;
         }
     }
     private static float hudHomeY(Ctl c) {
@@ -314,7 +319,9 @@ final class TouchPad extends View {
             case HUD_MAP: return RiseMapLayout.HOME_Y;
             case HUD_ITEMS: return RiseItemBarLayout.HOME_Y;
             case HUD_WIREBUG: return RiseWirebugLayout.HOME_Y;
-            default: return RiseWeaponScrollLayout.HOME_Y;
+            case HUD_SCROLL: return RiseWeaponScrollLayout.HOME_Y;
+            case HUD_RADIAL: return RiseRadialLayout.HOME_Y;
+            default: return RiseShortcutLayout.HOME_Y;
         }
     }
     private float scale(Ctl c) { return cfg.place[c.ordinal()][2]; }
@@ -419,6 +426,7 @@ final class TouchPad extends View {
                 f.itemBar = false;
                 f.itemPouch = false;
                 f.menu = false;
+                f.buttonCameraCandidate = false;
                 f.modWindow = !editing && host.modTouch(MotionEvent.ACTION_DOWN, f.id,
                         e.getRawX(index), e.getRawY(index));
                 if (f.modWindow) {
@@ -439,7 +447,7 @@ final class TouchPad extends View {
                 }
                 if (!editing && !hudTaken() && (gameState & RiseGameState.MENU) != 0
                         && f.ctl == null
-                        && menuTouch.down(f.id, f.x, f.y, getHeight(), e.getEventTime())) {
+                        && menuPointerTouch.down(f.id, f.x, f.y, getHeight(), e.getEventTime())) {
                     f.menu = true;
                     host.menuPoint(0, f.x / getWidth(), f.y / getHeight());
                     break;
@@ -464,9 +472,13 @@ final class TouchPad extends View {
                     } else if (!hudTaken()) {  // (el panel del HUD sigue un dedo: el primero que no es de un control)
                         f.hud = true;
                         host.touchPoint(MotionEvent.ACTION_DOWN, f.x, f.y, timeNs, getWidth(), getHeight());
+                        f.buttonCameraCandidate = cfg.buttonCameraSwipe && buttonCameraSwipe.down(f.id,
+                                buttonHeld(), f.x, f.y, getHeight());
                     }
                 } else {
                     press(f, true);
+                    f.buttonCameraCandidate = cfg.buttonCameraSwipe && buttonCameraSwipe.down(f.id,
+                            buttonHeld(), f.x, f.y, getHeight());
                 }
                 break;
             }
@@ -482,13 +494,13 @@ final class TouchPad extends View {
                     f.y = e.getY(i);
                     if (Math.hypot(f.x - f.x0, f.y - f.y0) > getHeight() * 0.025f) f.moved = true;
                     if (f.itemPouch) {
-                        if (itemPouchTouch.move(f.id, f.x, f.y))
+                        boolean moved = itemPouchTouch.move(f.id, f.x, f.y);
+                        if (moved) {
                             host.itemPouchPoint(1, f.x / getWidth(), f.y / getHeight());
-                    } else if (f.menu) {
-                        if (cfg.menuSwipe) {
-                            host.menuPoint(4, f.x / getWidth(), f.y / getHeight());
-                            menuInput.add(menuTouch.move(f.id, f.x, f.y), e.getEventTime());
                         }
+                    } else if (f.menu) {
+                        boolean dragged = menuPointerTouch.move(f.id, f.x, f.y);
+                        if (dragged) host.menuPoint(4, f.x / getWidth(), f.y / getHeight());
                     } else if (f.itemBar) {
                         long buttons = itemBarTouch.move(f.id, f.x, f.y);
                         if (buttons == RiseItemBarTouch.PASS_THROUGH) {
@@ -520,6 +532,12 @@ final class TouchPad extends View {
                             } else if (f.ctl == Ctl.HUD_SCROLL) {
                                 p[0] = RiseWeaponScrollLayout.x(px / getWidth());
                                 p[1] = RiseWeaponScrollLayout.y(py / getHeight());
+                            } else if (f.ctl == Ctl.HUD_RADIAL) {
+                                p[0] = RiseRadialLayout.x(px / getWidth());
+                                p[1] = RiseRadialLayout.y(py / getHeight());
+                            } else if (f.ctl == Ctl.HUD_SHORTCUT) {
+                                p[0] = RiseShortcutLayout.x(px / getWidth());
+                                p[1] = RiseShortcutLayout.y(py / getHeight());
                             } else {
                                 p[0] = clamp(px / getWidth(), 0.02f, 0.98f);
                                 p[1] = clamp(py / getHeight(), 0.03f, 0.97f);
@@ -527,7 +545,16 @@ final class TouchPad extends View {
                         }
                     } else if (f.camera) {
                         swipe(f, e.getEventTime());
-                    } else if (f.ctl == null && cfg.cameraSwipe && f.moved
+                    } else if (f.buttonCameraCandidate && buttonHeld()
+                            && buttonCameraSwipe.move(f.id, f.x, f.y)) {
+                        if (f.hud) host.touchPoint(MotionEvent.ACTION_CANCEL, f.x, f.y, timeNs, getWidth(), getHeight());
+                        f.hud = false;
+                        f.camera = true;
+                        f.lastX = f.x0;
+                        f.lastY = f.y0;
+                        f.lastT = f.down;
+                        swipe(f, e.getEventTime());
+                    } else if (!f.buttonCameraCandidate && f.ctl == null && cfg.cameraSwipe && f.moved
                             && (gameState & (RiseGameState.MENU | RiseGameState.ITEM_POUCH)) == 0) {
                         // (from touch to camera: the game gets its touch cancelled)
                         if (f.hud) host.touchPoint(MotionEvent.ACTION_CANCEL, f.x, f.y, timeNs, getWidth(), getHeight());
@@ -559,12 +586,14 @@ final class TouchPad extends View {
                     } else if (f.itemPouch) {
                         boolean tap = !all && itemPouchTouch.tap(f.id, e.getX(i), e.getY(i), e.getEventTime());
                         if (all) itemPouchTouch.cancel();
-                        host.itemPouchPoint(tap ? 3 : all ? 2 : 4, e.getX(i) / getWidth(), e.getY(i) / getHeight());
+                        host.itemPouchPoint(tap ? 3 : all ? 2 : 4,
+                                e.getX(i) / getWidth(), e.getY(i) / getHeight());
                         f.itemPouch = false;
                     } else if (f.menu) {
-                        boolean tap = !all && menuTouch.tap(f.id, e.getX(i), e.getY(i), e.getEventTime());
-                        menuTouch.up(f.id);
-                        host.menuPoint(tap ? 1 : 5, e.getX(i) / getWidth(), e.getY(i) / getHeight());
+                        boolean tap = !all && menuPointerTouch.tap(f.id, e.getX(i), e.getY(i), e.getEventTime());
+                        if (all) menuPointerTouch.cancel();
+                        host.menuPoint(all ? 2 : tap ? 1 : 5,
+                                e.getX(i) / getWidth(), e.getY(i) / getHeight());
                         f.menu = false;
                     } else if (f.itemBar) {
                         if (all) {
@@ -590,6 +619,8 @@ final class TouchPad extends View {
                         rx = ry = 0;
                         f.camera = false;
                     }
+                    buttonCameraSwipe.up(f.id);
+                    f.buttonCameraCandidate = false;
                     f.id = -1;
                     f.ctl = null;
                     f.hud = false;
@@ -770,6 +801,14 @@ final class TouchPad extends View {
         update();
     }
 
+    private boolean buttonHeld() {
+        for (Finger f : fingers)
+            if (f.id >= 0 && f.ctl != null && f.mask != 0) return true;
+        for (Ctl c : CONTROLS)
+            if (latched[c.ordinal()] && cfg.hold[c.ordinal()] && cfg.buttons(c) != 0) return true;
+        return false;
+    }
+
     private static long dirMask(int dirs) {
         long m = 0;
         if ((dirs & 1) != 0) m |= Controls.UP;
@@ -787,7 +826,7 @@ final class TouchPad extends View {
     private void update(boolean moving) {
         publishHudLayout();
         long now = SystemClock.uptimeMillis();
-        long buttons = pulse | itemBarInput.buttons(now) | menuInput.buttons(now);
+        long buttons = pulse | itemBarInput.buttons(now);
         if (!editing)
             for (Ctl c : CONTROLS)
                 if (latched[c.ordinal()] && cfg.hold[c.ordinal()] && active(c)) buttons |= cfg.buttons(c);
@@ -809,7 +848,7 @@ final class TouchPad extends View {
         }
         removeCallbacks(assistPoll);
         if (inputActive && isAttachedToWindow())
-            postDelayed(assistPoll, RiseTouchOutput.pollDelay(itemBarInput.active() || menuInput.active(),
+            postDelayed(assistPoll, RiseTouchOutput.pollDelay(itemBarInput.active(),
                     buttons != 0 || on != 0 || hudTaken()));
         if (editing) invalidate();
         else if (moving && (animateControls || floatingMode())) {
@@ -920,16 +959,17 @@ final class TouchPad extends View {
             f.itemPouch = false;
             f.menu = false;
             f.camera = false;
+            f.buttonCameraCandidate = false;
             f.mask = 0;
         }
         removeCallbacks(cameraStop);
+        buttonCameraSwipe.cancel();
         itemBarTouch.cancel();
-        menuTouch.cancel();
+        menuPointerTouch.cancel();
         itemPouchTouch.cancel();
         itemBarInput.cancel();
         host.menuPoint(2, 0, 0);
         host.itemPouchPoint(2, 0, 0);
-        menuInput.cancel();
         autoZr.reset();
         floatingStick.cancel();
         host.targetLock(0);
@@ -1229,7 +1269,9 @@ final class TouchPad extends View {
             case HUD_MAP: return RiseMapLayout.WIDTH;
             case HUD_ITEMS: return RiseItemBarLayout.WIDTH;
             case HUD_WIREBUG: return RiseWirebugLayout.WIDTH;
-            default: return RiseWeaponScrollLayout.WIDTH;
+            case HUD_SCROLL: return RiseWeaponScrollLayout.WIDTH;
+            case HUD_RADIAL: return RiseRadialLayout.WIDTH;
+            default: return RiseShortcutLayout.WIDTH;
         }
     }
     private static float hudHeight(Ctl c) {
@@ -1237,7 +1279,9 @@ final class TouchPad extends View {
             case HUD_MAP: return RiseMapLayout.HEIGHT;
             case HUD_ITEMS: return RiseItemBarLayout.HEIGHT;
             case HUD_WIREBUG: return RiseWirebugLayout.HEIGHT;
-            default: return RiseWeaponScrollLayout.HEIGHT;
+            case HUD_SCROLL: return RiseWeaponScrollLayout.HEIGHT;
+            case HUD_RADIAL: return RiseRadialLayout.HEIGHT;
+            default: return RiseShortcutLayout.HEIGHT;
         }
     }
 

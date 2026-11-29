@@ -33,7 +33,7 @@ local function children(td)
     descriptors[name] = result -- Only TDB descriptors, never live objects.
     return result
 end
-local function resolve(x, y, pouchOnly)
+local function resolve(x, y, pouchOnly, requireSelectionSync)
     local gui = sdk.get_managed_singleton('snow.gui.GuiManager')
     if not gui then return nil end
     local winner, ambiguous, top, visitedRoots = nil, false, -1, {}
@@ -68,7 +68,7 @@ local function resolve(x, y, pouchOnly)
             local current = kind == 'box' and call(cursor, 'getListIndex()')
                 or kind == 'scroll' and call(cursor, 'get_cursorIndex()') or call(cursor, 'getIndex()')
             if not index or not count or not current or not origin or index < 0 or index >= count or count > 4096
-                    or call(list, 'get_SelectedIndex()') ~= current then return end
+                    or (requireSelectionSync and call(list, 'get_SelectedIndex()') ~= current) then return end
             local id = address .. ':' .. list:get_address() .. ':' .. cursor:get_address() .. ':'
                 .. item:get_address() .. ':' .. index .. ':' .. origin
             if winner and winner.id ~= id then ambiguous = true; return end
@@ -81,13 +81,11 @@ local function resolve(x, y, pouchOnly)
             if seen[id] then return end
             seen[id], budget = true, budget - 1
             if isa(obj, common .. 'MenuListCtrlBase') then
-                if call(obj, 'get_isKeyInput()') and call(obj, 'get_IsDecideButtonEnable()') then
-                    offer(field(obj, '_scrL_List'), field(obj, '_Cursor'), obj, 'list')
-                end
+                offer(field(obj, '_scrL_List'), field(obj, '_Cursor'), obj, 'list')
                 return
             end
             if isa(obj, common .. 'ScrollListCtrlBase') then
-                if call(obj, 'get_IsKeyInput()') then offer(field(obj, '_scrL_List'), field(obj, '_Cursor'), obj, 'scroll') end
+                offer(field(obj, '_scrL_List'), field(obj, '_Cursor'), obj, 'scroll')
                 return
             end
             for _, f in ipairs(children(obj:get_type_definition())) do
@@ -134,7 +132,7 @@ local function resolve(x, y, pouchOnly)
                             and call(item, 'get_CanDecide()') then
                         local index, current = call(item, 'get_ListIndex()'), call(grid, 'get_CursorIndex()')
                         if index and current and index >= 0 and index < 4096
-                                and call(grid, 'get_SelectedIndex()') == current then
+                                and (not requireSelectionSync or call(grid, 'get_SelectedIndex()') == current) then
                             local id = address .. ':' .. grid:get_address() .. ':' .. item:get_address() .. ':' .. index
                             if winner and winner.id ~= id then ambiguous = true
                             else winner = {id=id, list=grid, cursor=grid, kind='pouch', index=index} end
@@ -174,7 +172,7 @@ local function menu(action, x, y)
     if action == 2 then armed, selected = nil, nil; return false end
     if action == 5 then armed, selected = nil, nil; return false end
     if action == 3 then
-        local target = selected and resolve(tapX, tapY)
+        local target = selected and resolve(tapX, tapY, false, true)
         local ok = target and target.id == selected and call(target.list, 'get_SelectedIndex()') == target.index
         armed, selected = nil, nil
         return ok or false
@@ -214,7 +212,7 @@ local function makePouch()
     return function(action, x, y)
         if action == 2 then armed, selected = nil, nil; return false end
         if action == 5 then
-            local target = selected and resolve(tapX, tapY, true)
+            local target = selected and resolve(tapX, tapY, true, true)
             local ok = target and target.id == selected and call(target.list, 'get_CursorIndex()') == target.index
                     and call(target.list, 'get_SelectedIndex()') == target.index
             armed, selected = nil, nil

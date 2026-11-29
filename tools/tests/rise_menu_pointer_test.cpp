@@ -109,6 +109,13 @@ int main() {
         assert(point(3)) -- Correct row selected before native A, not the old cursor.
         assert(not point(3) and not point(1,.3,.5))
         reset(); point(0,.3,.1); assert(not point(1,.3,.5) and cursor.index==0)
+        reset(); list.selected=1; cursor.index=0
+        point(0,.3,.5); assert(point(1,.3,.5) and cursor.index==2 and list.selected==2)
+        assert(point(3)) -- A touch can first move a stale GUI cursor, then confirms only after sync.
+        reset(); list.selected=1; cursor.index=0
+        point(0,.3,.1); assert(not point(4,.3,.5) and cursor.index==2 and list.selected==2)
+        assert(not point(5)) -- Dragging selects even when keyboard focus was stale.
+        reset()
         point(0,.3,.5); point(2); assert(not point(1,.3,.5))
         for _, prop in ipairs({'enabled','decide','visible'}) do
             point(0,.3,.5); list.items[3][prop]=false
@@ -173,8 +180,12 @@ int main() {
         behavior.td.fields={descriptor('controller',ctrlType),descriptor('enumValue',et)}
         point(0,.3,.5); assert(point(1,.3,.5) and cursor.index==2); assert(point(3)); reset()
         behavior.controller.get_isKeyInput=function() return false end
-        point(0,.3,.5); assert(not point(1,.3,.5) and cursor.index==0)
+        behavior.controller.get_IsDecideButtonEnable=function() return false end
+        reset(); point(0,.3,.5); assert(point(1,.3,.5) and cursor.index==2); assert(point(3)); reset()
         pouch.open=true
+        pouchGrid.index=0; pouchGrid.selected=1
+        pouchPoint(0,.3,.5); assert(pouchGrid.index==2 and pouchGrid.selected==2)
+        pouchPoint(4)
         pouchPoint(0,.3,.1); assert(pouchGrid.index==0 and pouchGrid.selected==0)
         pouchPoint(1,.3,.5); assert(pouchGrid.index==2 and pouchGrid.selected==2)
         pouchPoint(4); assert(not pouchPoint(5) and pouchGrid.index==2) -- Drag selects; it does not consume.
@@ -185,7 +196,7 @@ int main() {
         assert(not pouchPoint(5)) -- Selection changed before the delayed confirmation.
         pouch.open=false; assert(not pouchPoint(0,.3,.5))
         behavior.controller.td=td('snow.gui.SnowGuiCommonBehavior.ScrollListCtrlBase')
-        behavior.controller.get_IsKeyInput=function() return true end
+        behavior.controller.get_IsKeyInput=function() return false end
         cursor.index=10; cursor.origin=10
         cursor.get_cursorIndex=function(s) return s.index-s.origin end
         cursor.get_scrollIndex=function(s) return s.origin end
@@ -199,6 +210,8 @@ int main() {
         cursor.getListIndex=function(s) return s.index end
         local enum=td('snow.gui.fsm.itembox.GuiItemBoxFsmManager.ItemBoxActiveInventoryType')
         enum.fields.ITEMBOX={get_data=function() return 1 end}
+        behavior._ScrLTopMenuList=nil
+        behavior.controller=nil
         local boxWindow=obj('snow.gui.GuiItemBoxWindow',{view_root=view,_ItemBoxItemListGrid=list,
             isOpen=function() return true end})
         gui.get_refGuiItemBoxWindow=function() return boxWindow end

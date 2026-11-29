@@ -297,10 +297,6 @@ final class SettingsMenu {
     }
 
     private void buildGraphics() {
-        flag(tr("MHGU Vulkan display adaptation", "MHGU Vulkan 显示适配"),
-                tr("Use MHGU's NVN viewport and scissor rules adapted to Rise's Vulkan renderer. Independent of touch features.",
-                        "将 MHGU 的 NVN 视口、深度范围与裁剪边界规则适配到 Rise Vulkan 渲染器；独立于触控功能，可单独关闭。"),
-                "no_mhgu_display", true);
         header(tr("Effects", "特效"));
         flag(tr("Shadows", "阴影"),
                 tr("Those of the hunters, monsters and scenery. Off, the shadow maps aren't drawn: less work for a weak "
@@ -1047,14 +1043,14 @@ final class SettingsMenu {
                     cfg.cameraSwipe = v != 0;
                     build();  // (the camera warning at the end of the page)
                 });
+        toggle(tr("Hold a button + swipe camera", "按住按键滑动视角"),
+                tr("Hold a virtual game button with one finger, then drag another finger over the game to turn the camera. Independent of Camera swipe.",
+                        "一根手指按住虚拟游戏按键，再用另一根手指在游戏画面拖动转动视角；独立于普通滑动转视角设置。"),
+                () -> cfg.buttonCameraSwipe ? 1 : 0, v -> cfg.buttonCameraSwipe = v != 0);
         toggle(tr("Auto ZR", "自动 ZR"),
-                tr("Run with a sheathed weapon at full left-stick travel. The Auto ZR button toggles this independently.",
-                        "收刀且左摇杆接近满推时自动按 ZR 跑步；屏幕 Auto ZR 按钮可独立开关。菜单、拔刀或操作其他动作键时停止。"),
+                tr("Run with a sheathed weapon when moving the left stick past one-third. The Auto ZR button toggles this independently.",
+                        "收刀且左摇杆推动超过约三分之一时自动按 ZR 跑步；屏幕 Auto ZR 按钮可独立开关。菜单、拔刀或操作其他动作键时停止。"),
                 () -> cfg.autoZr ? 1 : 0, v -> RiseAutoZrSwitch.set(cfg, v != 0));
-        toggle(tr("Menu swipe", "菜单滑动"),
-                tr("Drag vertically through menu rows or horizontally through columns. Hunt camera and item gestures are separate.",
-                        "在游戏菜单空白区域上下滑动选择条目，左右滑动切换列。独立于镜头和狩猎道具栏滑动。"),
-                () -> cfg.menuSwipe ? 1 : 0, v -> cfg.menuSwipe = v != 0);
         action(tr("Monster lock button", "大型怪物锁定按键"),
                 tr("Tap Lock to select each target in the game's target list, then unlock. Hold it to unlock immediately.",
                         "轻点 Lock 依次锁定游戏目标列表中的大型怪物，循环末尾解锁；长按可直接解锁。在编辑布局中移动或隐藏。"),

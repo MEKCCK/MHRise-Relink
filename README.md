@@ -7,8 +7,10 @@ isn't an emulator: the game's own ARM64 code runs straight on the phone's CPU, a
 console it talks to (files, threads, input, audio, and the NVN graphics API on top of Vulkan).
 
 > **Free, unofficial fan project.** Not affiliated with, endorsed or sponsored by Nintendo or Capcom. All trademarks
-> belong to their owners. This repository has **no game code and no game assets**: you need a copy of the game you
-> bought, with its files extracted on your own console.
+> belong to their owners. This repository does not distribute game executables, ExeFS/RomFS dumps, ROM packages,
+> Switch decryption keys or player saves. You need your own copy of the game, with its files extracted on your own console.
+
+The Citrus curve table used for save conversion is documented in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 This started as [IamWilmar's port](https://github.com/IamWilmar/mhrise-recomp) for the Retroid Pocket 5 and Flip 2
 (Snapdragon 865). This fork takes it to phones in general: other Adrenos, Mali, Xclipse and PowerVR, stock drivers
@@ -368,8 +370,9 @@ CPU y este proyecto reimplementa el SDK de la consola y la API gráfica NVN sobr
 
 - **Necesitas tu propia copia del juego**, versión 16.0.1, con el ExeFS y la RomFS ya extraídos en tu consola, como
   carpetas normales. Salen de tu propia copia: si tu consola tiene firmware modificado, sus herramientas homebrew los
-  extraen. La app solo lee esas carpetas y te dice qué falta si algo no está. Este repositorio no tiene código ni
-  archivos del juego.
+  extraen. La app solo lee esas carpetas y te dice qué falta si algo no está. Este repositorio no distribuye ejecutables
+  del juego, volcados ExeFS/RomFS, paquetes ROM, claves de descifrado de Switch ni partidas guardadas. La tabla de curvas
+  Citrus usada para convertir partidas está documentada en [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 - Descarga la APK de [Releases](https://github.com/klark231/mhrise-recomp/releases/latest) e instálala. Copia esas carpetas al
   dispositivo, abre la app, dale el permiso de archivos, elige la carpeta y pulsa *Iniciar juego*.
   Las partidas y la caché de shaders se guardan en esa misma carpeta.

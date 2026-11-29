@@ -7,21 +7,23 @@ replace existing I2F black-line fixes, or attempt the deferred moving-scene flic
 
 | Feature | Implementation | Behavior |
 | --- | --- | --- |
-| Auto ZR | android/java/io/github/iamwilmar/mhriseport/RiseAutoZr.java | Full touch-stick travel, sheathed weapon, gameplay input enabled; native ZR with hysteresis. Action buttons suspend it. |
+| Auto ZR | android/java/io/github/iamwilmar/mhriseport/RiseAutoZr.java | One-third touch-stick travel, sheathed weapon, gameplay input enabled; native ZR with hysteresis. Action buttons suspend it. |
 | Auto ZR switch | RiseAutoZrSwitch.java | Separate on-screen control and settings switch; saved in controls preferences and layout exports. |
 | Large-monster lock | RiseTargetLock.java, runtime/src/loader/rise_target_lock.lua.h | Tap Lock to cycle eligible living large monsters, then unlock. Hold at least 500 ms to unlock. Restores the previous camera mode. |
-| Menu drag and tap | RiseMenuTouch.java, rise_menu_pointer.cpp, rise_menu_pointer.lua.h | Drag sends independent D-pad pulses. A stationary tap hits a live SelectItem, selects its logical cursor, then rechecks the target before confirming through the game's FSM. |
+| Menu drag and tap | RiseMenuPointerTouch.java, rise_menu_pointer.cpp, rise_menu_pointer.lua.h | Touch down/move/up are sent to the live GUI hit-test. Menu and item-pouch drags select the item under the finger continuously; a short release confirms it after revalidation. The old D-pad swipe conversion is removed. |
 | Hunt item bar | RiseItemBarTouch.java | Tap Y, horizontal swipe L+A/L+Y. Gradual high-resolution drags retain their pointer until the switch threshold. |
-| Button sequencing | RiseButtonPulse.java | Separate instances for menu and item inputs. Item selection presses L 65 ms before A/Y; pulses last 100 ms and have a release interval. |
+| Button sequencing | RiseButtonPulse.java | Item-bar selection holds L 65 ms before A/Y; pulses last 100 ms and have a release interval. Menu taps use the live GUI pointer route. |
 | Game-state bridge | runtime/src/loader/rise_game_state.lua.h, rise_touch.cpp | Uses the existing verified PlayerManager update entry; independent built-in Lua state, no user script or MOD UI needed. |
 | D-pad visibility | RiseDpadToggle.java | Dedicated shortcut toggles the existing D-pad; hiding it releases its held directions. |
 | Floating left stick | RiseFloatingStick.java | A touch in the left movement area creates a temporary stick; releasing hides it. Turning the mode off restores the fixed stick and its saved position. |
 | Map layout | RiseMapLayout.java, rise_map_layout.lua.h | The layout editor moves the quest minimap through its own game View transform. |
 | Item-bar layout | RiseItemBarLayout.java, rise_item_layout.lua.h | Separate game View transform and matching item-bar touch-region offset. |
 | Wirebug and quest-book layout | RiseWirebugLayout.java, rise_quest_layout.lua.h | Independent editor handles and transforms; the JP HUD's `root_HunterWire` and quest target's `_pnl_top` are moved separately. |
+| Weapon scroll / 技书 | RiseWeaponScrollLayout.java, rise_weapon_scroll_layout.lua.h | Independent editor handle and transform for the complete weapon-technique panel, including icons, button prompts and text. |
 | HUD transform scheduling | rise_hud_layout.cpp, rise_hud_transform.lua.h | Each HUD module keeps only numeric transform state. Zero offset restores the game position; stable offsets are rechecked at 250 ms rather than every frame. |
 | Touch output | RiseTouchOutput.java | Suppresses identical JNI input packets, preserves stick ownership/release edges, and reduces idle polling without changing the renderer's frame rate. |
-| Vulkan display adaptation | runtime/src/nnsdk/nvn/mhgu_display.cpp | MHGU viewport/depth/scissor semantics adapted to Rise draw state; also maps direct-menu input into the displayed picture, excluding black bars. No new Vulkan settings row. |
+| Button-assisted camera swipe | RiseButtonCameraSwipe.java | A second finger can turn the camera after a virtual game button is held; independent of the ordinary camera-swipe setting. |
+| Vulkan display adaptation | runtime/src/nnsdk/nvn/mhgu_display.cpp | MHGU viewport/depth/scissor semantics adapted to Rise draw state; also maps direct-menu input into the displayed picture, excluding black bars. Internal renderer path, not shown in Settings. |
 | Graphics addresses | runtime/src/nnsdk/graphics_profile.h | Version-specific game graphics settings and dynamic resolution; each has its own code guard. |
 
 The Java controls use existing native input merging, so physical-controller buttons remain independent.

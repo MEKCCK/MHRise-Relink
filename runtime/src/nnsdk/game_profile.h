@@ -52,7 +52,7 @@ struct Profile {
     struct LiveAddresses {
         uint32_t scene_manager_pointer;
         uint32_t runtime_type_pointer;
-        uint32_t native_type_registry;
+        uint32_t native_type_registry;  // NativeTypes vector header (items, size, capacity).
         CodeAddress motion_node_lookup;
     } live;
 };

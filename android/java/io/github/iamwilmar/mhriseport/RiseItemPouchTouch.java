@@ -20,7 +20,8 @@ final class RiseItemPouchTouch {
 
     boolean move(int id, float x, float y) {
         if (id != pointer || !Float.isFinite(x) || !Float.isFinite(y)) return false;
-        moved |= Math.hypot(x - startX, y - startY) > Math.max(18, height * .018f);
+        moved |= Math.hypot(x - startX, y - startY) > slop();
+        if (!moved) return false;
         if (Math.hypot(x - this.x, y - this.y) < Math.max(8, height * .007f)) return false;
         this.x = x;
         this.y = y;
@@ -30,10 +31,12 @@ final class RiseItemPouchTouch {
     boolean tap(int id, float x, float y, long time) {
         if (id != pointer) return false;
         boolean tap = !moved && Float.isFinite(x) && Float.isFinite(y) && time >= downAt && time - downAt <= 400
-                && Math.hypot(x - startX, y - startY) <= Math.max(18, height * .018f);
+                && Math.hypot(x - startX, y - startY) <= slop();
         cancel();
         return tap;
     }
 
     void cancel() { pointer = -1; }
+
+    private float slop() { return Math.max(18, height * .025f); }
 }

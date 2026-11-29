@@ -15,9 +15,9 @@ try {
     function Check([string]$what) { if ($LASTEXITCODE -ne 0) { throw "$what failed ($LASTEXITCODE)" } }
     $src = "$root/android/java/io/github/iamwilmar/mhriseport"
     $jar = "$Sdk/platforms/android-33/android.jar"
-    $classes = @('Controls', 'RiseItemBarTouch', 'RiseItemPouchTouch', 'RiseAutoZr', 'RiseTargetLock', 'RiseMenuTouch', 'RiseButtonPulse',
+    $classes = @('Controls', 'RiseItemBarTouch', 'RiseItemPouchTouch', 'RiseAutoZr', 'RiseTargetLock', 'RiseMenuPointerTouch', 'RiseButtonCameraSwipe', 'RiseButtonPulse',
         'RiseFloatingStick', 'RiseDpadToggle', 'RiseMapLayout', 'RiseItemBarLayout', 'RiseWirebugLayout',
-        'RiseWeaponScrollLayout', 'RiseThermalBoost', 'RiseTouchOutput') |
+        'RiseWeaponScrollLayout', 'RiseRadialLayout', 'RiseShortcutLayout', 'RiseThermalBoost', 'RiseTouchOutput') |
         ForEach-Object { "$src/$_.java" }
     & "$Jdk/bin/javac.exe" -encoding UTF-8 -cp $jar -d "$Out/java" @classes "$PSScriptRoot/RiseItemBarTouchTest.java" "$PSScriptRoot/RiseTouchModulesTest.java"
     Check 'Java compile'
@@ -34,6 +34,7 @@ try {
     Check 'Game profile compile'
     & "$Out/game_profile_test.exe"; Check 'Game profile test'
     $lua = "$root/build/android-release-Ninja/_deps/lua54-src/src"
+    if (-not (Test-Path -LiteralPath $lua)) { $lua = "$root/build/android-release/_deps/lua54-src/src" }
     $sources = Get-ChildItem -LiteralPath $lua -Filter '*.c' | Where-Object { $_.Name -notin @('lua.c', 'luac.c') } | ForEach-Object { $_.FullName }
     if ($sources.Count -lt 20) { throw 'Configure the Android Lua build before running these tests.' }
     & cl.exe /nologo /O2 /c /TC /D_CRT_SECURE_NO_WARNINGS /I $lua @sources "/Fo$Out/lua/" *> "$Out/lua-build.log"

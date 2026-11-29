@@ -61,3 +61,27 @@ out-*/
 *.save
 *.nso
 *.nro
+
+# Local game inputs and generated code
+/game/
+/generated/
+/keys/
+/system/
+/system_backup/
+
+# Local runtime data and diagnostics
+/cache/
+/logs/
+/mods/
+/cheats/
+/dlc/
+/update/
+/shots/
+/mhr.ini
+/log.txt
+/log_prev.txt
+/rutas.txt
+/carpeta.txt
+/game_folder.txt
+*.log
+*.dmp

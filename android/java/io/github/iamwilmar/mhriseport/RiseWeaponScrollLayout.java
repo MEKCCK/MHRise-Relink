@@ -1,7 +1,7 @@
 package io.github.iamwilmar.mhriseport;
 
 final class RiseWeaponScrollLayout {
-    static final float HOME_X = 0.54f, HOME_Y = 0.89f, WIDTH = 0.14f, HEIGHT = 0.14f;
+    static final float HOME_X = 0.54f, HOME_Y = 0.89f, WIDTH = 0.22f, HEIGHT = 0.20f;
     static float x(float value) {
         return Float.isFinite(value) ? Math.max(WIDTH / 2, Math.min(1 - WIDTH / 2, value)) : HOME_X;
     }

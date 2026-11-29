@@ -7,7 +7,7 @@ final class RiseAutoZr {
         long interrupts = Controls.A | Controls.B | Controls.X | Controls.Y | Controls.L | Controls.R
                 | Controls.ZL | Controls.ZR | Controls.PLUS | Controls.MINUS;
         running = enabled && canRun && stick && (manual & interrupts) == 0
-                && Math.hypot(x, y) >= (running ? 0.50f : 0.65f);
+                && Math.hypot(x, y) >= (running ? 0.20f : 0.30f);
         return running ? Controls.ZR : 0;
     }
 

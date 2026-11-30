@@ -3,16 +3,21 @@ param()
 
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$signingDir = 'D:\Tools\MHRiseSigning'
+$signingDir = $env:RISE_SIGNING_DIR
+$sdkPath = $env:ANDROID_SDK_ROOT
+if (-not $signingDir -or -not $sdkPath) {
+    throw 'Set RISE_SIGNING_DIR and ANDROID_SDK_ROOT first.'
+}
 $propertiesPath = Join-Path $signingDir 'keystore.properties'
 $keystorePath = Join-Path $signingDir 'mhgu.keystore'
-$sdkPath = 'D:\Android\Sdk'
 $ndkPath = Join-Path $sdkPath 'ndk\28.2.13676358'
-$gitDir = 'C:\Program Files\Git'
+$apksignerPath = Join-Path $sdkPath 'build-tools\35.0.0\apksigner.bat'
+$gitCmd = (Get-Command git.exe -ErrorAction Stop).Source
+$gitDir = Split-Path (Split-Path $gitCmd -Parent) -Parent
 $bash = Join-Path $gitDir 'bin\bash.exe'
 $cygpath = Join-Path $gitDir 'usr\bin\cygpath.exe'
 
-foreach ($path in @($propertiesPath, $keystorePath, $ndkPath, $bash, $cygpath)) {
+foreach ($path in @($propertiesPath, $keystorePath, $ndkPath, $apksignerPath, $bash, $cygpath)) {
     if (-not (Test-Path -LiteralPath $path)) { throw "Required signing/build file is missing: $path" }
 }
 
@@ -65,6 +70,16 @@ try {
     $repoPosix = $repoPosix.Replace("'", "'\''")
     & $bash -lc "cd '$repoPosix' && ./tools/build_apk.sh"
     if ($LASTEXITCODE -ne 0) { throw 'Signed APK build failed; see the build log reported above.' }
+    $signatureOutput = & $apksignerPath verify --print-certs $apkPath 2>&1
+    if ($LASTEXITCODE -ne 0) { throw 'Could not verify the signed APK.' }
+    $fingerprint = [regex]::Match(($signatureOutput -join "`n"),
+        'Signer #1 certificate SHA-256 digest:\s*([0-9a-fA-F:]+)')
+    if (-not $fingerprint.Success -or
+        ($fingerprint.Groups[1].Value -replace ':', '').ToLowerInvariant() -cne
+        '773546b88c066a7d5cb4c951a3d27b5a6968fbffe2514a0553bfde396e2f57ad') {
+        throw 'APK signer does not match the canonical MHGU signing certificate.'
+    }
+    Write-Output 'APK signature verified against the canonical MHGU certificate.'
 } finally {
     foreach ($name in $names) {
         if ($null -eq $previous[$name]) {

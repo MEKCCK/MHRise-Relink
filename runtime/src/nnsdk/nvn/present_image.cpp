@@ -2,6 +2,8 @@
 #include "nnsdk/nvn/flags.h"
 #include "nnsdk/nvn/fsr.h"
 #include "nnsdk/nvn/resource_access.h"
+#include "nnsdk/nvn/mhgu_display.h"
+#include "nnsdk/picture_input.h"
 #include <algorithm>
 #include <cmath>
 
@@ -52,3 +54,8 @@ PicturePath compose_picture(VkCommandBuffer cmd, VkImage source, VkImageView fsr
     return PicturePath::Blit;
 }
 } // namespace nvn
+
+extern "C" bool nnsdk_game_point(float *x, float *y, uint32_t width, uint32_t height) {
+    const VkExtent2D screen{width, height};
+    return x && y && nvn::mhgu_display::content_point(*x, *y, screen, nvn::picture_rect(screen));
+}

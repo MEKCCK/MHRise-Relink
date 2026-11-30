@@ -45,6 +45,15 @@ public final class RiseItemBarTouchTest {
         equal(0, touch.move(9, 2760, 1320), "partial drag retained");
         touch.cancel();
         equal(0, touch.up(9, 2600, 1320, 1600), "cancelled drag never selects or uses");
+        float ox = RiseItemBarLayout.offsetX(.43f, 1000), oy = RiseItemBarLayout.offsetY(.41f, 1000);
+        check(!touch.down(10, 800, 900, 1000, 1000, 1700, ox, oy), "old item position no longer captures");
+        check(touch.down(10, 400, 400, 1000, 1000, 1700, ox, oy), "moved item position captures");
+        equal(0, touch.move(11, 300, 400), "other pointer cannot swipe moved bar");
+        equal(Controls.L | Controls.A, touch.move(10, 330, 400), "moved item swipe uses screen delta");
+        equal(0, touch.up(10, 330, 400, 1750), "moved swipe never uses item");
+        check(touch.down(12, 400, 400, 1000, 1000, 1800, ox, oy), "moved item tap");
+        equal(Controls.Y, touch.up(12, 400, 400, 1850), "moved item tap uses selected item");
+        check(!touch.down(13, 400, 400, 1000, 1000, 1900, Float.NaN, oy), "invalid offset rejected");
         System.out.println("RiseItemBarTouchTest OK");
     }
 }

@@ -35,6 +35,7 @@
 #include "nnsdk/nvn/flags.h"
 #include "nnsdk/nvn/nvn.h"
 #include "nnsdk/nvn/vk.h"
+#include "nnsdk/nvn/shadow_control.h"
 #include "nnsdk/runtime.h"
 #include "nnsdk/graphics_profile.h"
 
@@ -53,7 +54,7 @@ const uint8_t* known_main() {
     static const uint8_t* base = [] () -> const uint8_t* {
         const auto* profile = graphics_profile::for_build_id(nnsdk::host().main_build_id);
         const uint8_t* b = nnsdk::host().main_base;
-        if (!profile || !graphics_profile::matches(*profile, b, nnsdk::host().main_size)) {
+        if (!profile || !graphics_profile::matches_settings(*profile, b, nnsdk::host().main_size)) {
             NVN_LOG("game settings: build/address checks failed, leaving game settings alone\n");
             return nullptr;
         }
@@ -122,6 +123,13 @@ void write_status() {
 void shadows(const uint8_t* base) {
     uint8_t* sys = object_at<uint8_t>(base, layout().shadows);
     if (!sys) return;
+    static shadow_control::Visibility visibility;
+    if (visibility.update(NVN_FLAG("no_shadows"))) {
+        // Skipped draws can have left the game's cached maps uninitialized while shadows were off.
+        using Invalidate = void (*)(void*);
+        reinterpret_cast<Invalidate>(const_cast<uint8_t*>(base) + layout().shadow_invalidator)(sys);
+        NVN_LOG("game settings: shadows re-enabled, invalidating shadow maps\n");
+    }
     auto* size = reinterpret_cast<volatile uint32_t*>(sys + kShadowSize);
     static uint32_t game_size = 0;  // what the game had before we touched it
     static uint32_t ours = 0;       // the last size we set (0: none)

@@ -53,6 +53,9 @@
 #include "nnsdk/watch.h"
 #include "nnsdk/nvn/present_image.h"
 #include "nnsdk/nvn/mhgu_display.h"
+#include "nnsdk/nvn/sampler_compat.h"
+#include "nnsdk/nvn/depth_bias_compat.h"
+#include "nnsdk/nvn/depth_format_compat.h"
 #include "nnsdk/nvn/texture_region.h"
 #include "nnsdk/nvn/hud.h"
 #include "nnsdk/nvn/lsfg/framegen.h"
@@ -1543,6 +1546,7 @@ private:
         float blend[4];
         uint32_t ref[2], write_mask[2], compare_mask[2];
         float bias[3];
+        bool bias_unorm;
         // extended dynamic state
         uint32_t cull, front, depth_test, depth_write, depth_op, stencil_test;
         uint32_t stencil_ops[2][4];  // per face: fail, pass, depth fail, compare
@@ -1812,7 +1816,7 @@ private:
     const std::vector<HandleRun>* handle_runs(uintptr_t address, uint32_t count, const Resource& r);
     std::map<std::vector<uint64_t>, VkDescriptorSetLayout> bindless_layouts_;  // (binding, count, etapa) de cada array
     bool bindless_ = true;        // <datos>/no_bindless: los handles de los uniform buffers con la de reserva, como antes
-    bool sampler_compare_af_ = false, sampler_game_af_ = false, sampler_no_shadows_ = false;
+    bool sampler_compare_af_ = false, sampler_game_af_ = false;
     bool fixed_samplers_ = true;  // <datos>/no_fixed_sampler: el sampler de la ranura aunque el shader ORee uno fijo
     bool image_base_120_ = true;  // <datos>/image_base_128: las imágenes de gráficos desde c2[0x128], como antes
     VkSampler default_sampler_ = VK_NULL_HANDLE;
@@ -3715,7 +3719,6 @@ void Executor::read_flags() {
     bindless_ = !NVN_FLAG("no_bindless");
     sampler_compare_af_ = NVN_FLAG("af_compare");
     sampler_game_af_ = NVN_FLAG("game_af");
-    sampler_no_shadows_ = NVN_FLAG("no_shadows");
     fixed_samplers_ = !NVN_FLAG("no_fixed_sampler");
     image_base_120_ = !NVN_FLAG("image_base_128");
     cache_sets_ = !NVN_FLAG("no_set_cache");
@@ -4087,26 +4090,24 @@ bool Executor::ensure_image(Texture& t, VkCommandBuffer cmd) {
             format = format == VK_FORMAT_R8G8B8A8_SRGB ? VK_FORMAT_ASTC_4x4_SRGB_BLOCK : VK_FORMAT_ASTC_4x4_UNORM_BLOCK;
         vkGetPhysicalDeviceFormatProperties(c->gpu, format, &fp);
     }
+    // Depth must support both attachment writes and sampling (MHGU's format capability policy).
     // 24-bit depth on a GPU without it (AMD's, and so Samsung's Xclipse: no D24S8 at all): 32-bit float depth instead,
     // which holds every value the game writes. Without this, every pass with the game's DEPTH24_STENCIL8 depth (the depth
     // pre-pass, the shadows, the main view) failed to start and its draws were skipped: a third of the frame, and the
     // scenery came out as flat, see-through shapes on an Xclipse 530.
-    if (is_depth_format(format) && !(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)) {
-        const VkFormat wider = format == VK_FORMAT_D24_UNORM_S8_UINT || format == VK_FORMAT_D16_UNORM_S8_UINT
-                                   ? VK_FORMAT_D32_SFLOAT_S8_UINT
-                               : format == VK_FORMAT_X8_D24_UNORM_PACK32 || format == VK_FORMAT_D16_UNORM ? VK_FORMAT_D32_SFLOAT
-                                                                                                         : format;
+    if (is_depth_format(format) && !depth_format_compat::supported(fp.optimalTilingFeatures)) {
+        const VkFormat wider = depth_format_compat::candidate(format, fp.optimalTilingFeatures);
         VkFormatProperties wp;
         vkGetPhysicalDeviceFormatProperties(c->gpu, wider, &wp);
-        if (wider != format && (wp.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)) {
+        if (wider != format && depth_format_compat::supported(wp.optimalTilingFeatures)) {
             static std::set<VkFormat> told;
             if (told.insert(format).second) NVN_LOG("depth format %s: the GPU doesn't have it, 32-bit float depth instead\n", f->name);
             format = wider;
             fp = wp;
         }
     }
-    if (!(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) &&
-        !(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)) {
+    if (!(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) ||
+        (is_depth_format(format) && !(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT))) {
         NVN_LOG("formato %s sin soporte de imagen en la GPU\n", f->name);
         t.vk_failed = true;
         return false;
@@ -5095,7 +5096,7 @@ VkSampler Executor::sampler(Sampler* s) {
     // Sombras apagadas (<datos>/no_shadows, en vivo; el menú de opciones): la comparación siempre pasa, así que toda
     // lectura de un mapa de sombras da "iluminado" se haya dibujado o no (los draws de las cascadas se saltan en draw()).
     // En su propio VkSampler, para poder volver al momento.
-    const bool lit = d.compare_mode != 0 && sampler_no_shadows_;
+    const bool lit = d.compare_mode != 0 && NVN_FLAG("no_shadows");
     VkSampler& out = lit ? s->vk_lit : legacy_af || game_af ? s->vk_af : s->vk;
     if (out) return out;
     auto wrap = [](int w) {
@@ -5115,7 +5116,6 @@ VkSampler Executor::sampler(Sampler* s) {
     si.addressModeU = wrap(d.wrap[0]);
     si.addressModeV = wrap(d.wrap[1]);
     si.addressModeW = wrap(d.wrap[2]);
-    si.mipLodBias = d.lod_bias;
     // Anisotrópico: el que pide el juego (antes se ignoraba y el suelo y las paredes se emborronaban en ángulo), y como
     // mínimo 4x en las texturas con mipmaps y filtro lineal. no_af al crear el sampler: como antes.
     {
@@ -5128,8 +5128,9 @@ VkSampler Executor::sampler(Sampler* s) {
     }
     si.compareEnable = d.compare_mode != 0;
     si.compareOp = lit ? VK_COMPARE_OP_ALWAYS : vk_compare_op(d.compare_func);
-    si.minLod = d.min_filter >= 2 ? std::max(d.lod_min, 0.0f) : 0.0f;
-    si.maxLod = d.min_filter >= 2 ? std::min(d.lod_max, 16.0f) : 0.25f;
+    const auto lod = sampler_compat::lod(d.min_filter >= 2, d.lod_min, d.lod_max, d.lod_bias,
+                                         vk()->props.limits.maxSamplerLodBias);
+    si.minLod = lod.min; si.maxLod = lod.max; si.mipLodBias = lod.bias;
     si.borderColor = d.border[3] > 0.5f ? (d.border[0] > 0.5f ? VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE
                                                                 : VK_BORDER_COLOR_FLOAT_OPAQUE_BLACK)
                                         : VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK;
@@ -8766,11 +8767,16 @@ void Executor::draw(const cmd::Draw& in) {
         ds.ref[f] = st_.stencil_ref[f], ds.write_mask[f] = st_.stencil_mask[f], ds.compare_mask[f] = st_.stencil_value_mask[f];
     memcpy(ds.bias, st_.depth_bias, sizeof ds.bias);
     if (!context.depth_bias_clamp) ds.bias[1] = 0.0f;
+    if (st_.rt.depth) {
+        const auto *guest = format_info(st_.rt.depth->desc.format);
+        ds.bias_unorm = context.set_depth_bias2 && guest && depth_bias_compat::force_unorm(guest->vk, rp_depth_);
+    }
     const bool all = !dynamic_valid_;
     if (all || memcmp(&ds.viewport, &bound_dynamic_.viewport, sizeof ds.viewport)) vkCmdSetViewport(cmd_, 0, 1, &ds.viewport);
     if (all || memcmp(&ds.scissor, &bound_dynamic_.scissor, sizeof ds.scissor)) vkCmdSetScissor(cmd_, 0, 1, &ds.scissor);
     if (all || memcmp(ds.blend, bound_dynamic_.blend, sizeof ds.blend)) vkCmdSetBlendConstants(cmd_, ds.blend);
-    if (all || memcmp(ds.bias, bound_dynamic_.bias, sizeof ds.bias)) vkCmdSetDepthBias(cmd_, ds.bias[0], ds.bias[1], ds.bias[2]);
+    if (all || memcmp(ds.bias, bound_dynamic_.bias, sizeof ds.bias) || ds.bias_unorm != bound_dynamic_.bias_unorm)
+        depth_bias_compat::set(cmd_, ds.bias, ds.bias_unorm, vkCmdSetDepthBias, context.set_depth_bias2);
     constexpr VkStencilFaceFlags kFace[2] = {VK_STENCIL_FACE_FRONT_BIT, VK_STENCIL_FACE_BACK_BIT};
     for (int f = 0; f < 2; f++) {
         if (all || ds.ref[f] != bound_dynamic_.ref[f]) vkCmdSetStencilReference(cmd_, kFace[f], ds.ref[f]);

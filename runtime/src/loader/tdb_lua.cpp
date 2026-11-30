@@ -1,5 +1,7 @@
 #include "loader/tdb_lua.h"
 #include "loader/rise_touch.h"
+#include "loader/rise_hud_layout.h"
+#include "loader/rise_menu_pointer.h"
 #include "loader/application_lua.h"
 #include "loader/imports.h"
 #include "loader/live_read.h"
@@ -726,6 +728,10 @@ void on_player_update(uintptr_t context, uintptr_t manager) {
   });
   rise::drain_managed_releases();
   rise_touch::update(p.main, p.tdb, context, manager,
+      p.main.addr(p.profile.player_probe.update.rva) - p.encoded(p.update_method));
+  rise_hud_layout::update(p.main, p.tdb, context, manager,
+      p.main.addr(p.profile.player_probe.update.rva) - p.encoded(p.update_method));
+  rise_menu_pointer::update(p.main, p.tdb, context, manager,
       p.main.addr(p.profile.player_probe.update.rva) - p.encoded(p.update_method));
   if (!p.pending.load(std::memory_order_relaxed))
     return;

@@ -134,7 +134,11 @@ final class SettingsMenu {
         }
     }
 
-    void show() { dialog.show(); }
+    void show() {
+        dialog.setOnDismissListener(d -> activity.setOverlayTouchable(true));
+        activity.setOverlayTouchable(false);
+        dialog.show();
+    }
 
     private void changed() { activity.refresh(); }
 
@@ -293,14 +297,10 @@ final class SettingsMenu {
     }
 
     private void buildGraphics() {
-        flag(tr("MHGU Vulkan display adaptation", "MHGU Vulkan 显示适配"),
-                tr("Use MHGU's NVN viewport and scissor rules adapted to Rise's Vulkan renderer. Independent of touch features.",
-                        "将 MHGU 的 NVN 视口、深度范围与裁剪边界规则适配到 Rise Vulkan 渲染器；独立于触控功能，可单独关闭。"),
-                "no_mhgu_display", true);
         header(tr("Effects", "特效"));
         flag(tr("Shadows", "阴影"),
                 tr("Those of the hunters, monsters and scenery. Off, the shadow maps aren't drawn: less work for a weak "
-                        + "GPU. Applies at once.", "绘制猎人、怪物及场景的阴影。关闭可减少 GPU 负载。立即生效。"),
+                        + "GPU. Shadow shader mode follows this setting and is selected at the next start.", "绘制猎人、怪物及场景的阴影。关闭可减少 GPU 负载；着色器模式随此设置在下次启动时切换。"),
                 "no_shadows", true);
         note(gameStatus());
         exclusive(tr("Shadow quality", "阴影质量"),
@@ -368,20 +368,6 @@ final class SettingsMenu {
                 new String[] {tr("Game's", "游戏默认"), tr("One size smaller", "缩小一级"), tr("Two sizes smaller", "缩小两级")},
                 new String[] {null, "texture_bias_1", "texture_bias_2"});
         header(tr("Textures", "纹理"));
-        {
-            final String[] files = {null, "bindless_arrays", "no_bindless_arrays"};
-            choice(tr("Texture arrays (bindless)", "纹理数组（无绑定）"),
-                    tr("How shaders read many of the game's textures. Auto: off with Qualcomm's driver on an Adreno 7xx "
-                            + "or 8xx, which can't compile many of those shaders (things come out black); on elsewhere. "
-                            + "Turn them off if your driver draws things black. Takes effect on the next start.", "控制着色器读取多张纹理的方式。自动模式在采用高通系统驱动的 Adreno 7xx 和 8xx 上关闭，在其他设备上开启。若纹理全黑可尝试关闭。下次启动生效。"),
-                    new String[] {tr("Auto", "自动"), tr("On", "开"), tr("Off", "关")}, () -> {
-                        for (int i = files.length - 1; i > 0; i--)
-                            if (has(files[i])) return i;
-                        return 0;
-                    }, v -> {
-                        for (int i = 1; i < files.length; i++) put(files[i], i == v);
-                    });
-        }
         flag(tr("Anisotropic filtering", "各向异性过滤"),
                 tr("Sharper floors and walls at an angle in the distance. Off: a little cheaper for a weak GPU.", "让远处倾斜的地面与墙面更清晰。关闭可略微降低 GPU 负载。"),
                 "no_af", true);
@@ -569,8 +555,8 @@ final class SettingsMenu {
             header("GPU");
             flag(tr("GPU boost (Adreno)", "GPU 加速（Adreno）"),
                     tr("Keeps the Adreno at its top clock while the game is open (libadrenotools' turbo, no root needed), "
-                            + "so it doesn't slow down between frames. Hotter and more battery; the phone still throttles "
-                            + "when it gets too hot. Turned off when you leave the game. Applies at once.", "通过 libadrenotools 在前台保持较高 GPU 频率，无需 root。会增加功耗与发热，过热时仍可能降频。离开游戏时关闭。立即生效。"),
+                        + "so it doesn't slow down between frames. Hotter and more battery; suspended at moderate thermal status. "
+                        + "Turned off when you leave the game. Applies at once.", "通过 libadrenotools 在前台保持较高 GPU 频率，无需 root。会增加功耗与发热；系统热状态达到中度级别时会暂停加速。离开游戏时关闭。立即生效。"),
                     "adreno_turbo", false);
         }
         header("CPU");
@@ -1041,6 +1027,14 @@ final class SettingsMenu {
         toggle(tr("Slide between buttons", "滑动切换按键"),
                 tr("A finger moving from one button to another lets go of the first and presses the second, without lifting.", "手指从一个按键滑到另一个时，松开前一个并按下后一个，无需抬手。"),
                 () -> cfg.slide ? 1 : 0, v -> cfg.slide = v != 0);
+        toggle(tr("Show D-pad", "显示十字键"),
+                tr("The D-pad ± shortcut also shows or hides it. Move the shortcut in Edit layout.",
+                        "屏幕上的 D-pad ± 快捷键也可显示或隐藏十字键，可在编辑布局中移动快捷键。"),
+                () -> cfg.shown[Controls.Ctl.DPAD.ordinal()] ? 1 : 0, v -> RiseDpadToggle.set(cfg, v != 0));
+        toggle(tr("Floating left stick", "浮动左摇杆"),
+                tr("Touch an empty lower-left area to place the stick; release to hide it. Off restores the fixed stick.",
+                        "开启后隐藏固定左摇杆，在左下空白区域落指时显示，松手隐藏；关闭后恢复固定左摇杆。"),
+                () -> cfg.floatingLeftStick ? 1 : 0, v -> RiseFloatingStick.setEnabled(cfg, v != 0));
         toggle(tr("Camera swipe", "滑动转动视角"),
                 tr("Dragging a finger on the game, away from the controls, turns the camera, as in a phone game. A tap still "
                         + "goes to the game's touch screen. If you'd rather use the right stick, show it below and turn "
@@ -1049,14 +1043,14 @@ final class SettingsMenu {
                     cfg.cameraSwipe = v != 0;
                     build();  // (the camera warning at the end of the page)
                 });
+        toggle(tr("Hold a button + swipe camera", "按住按键滑动视角"),
+                tr("Hold a virtual game button with one finger, then drag another finger over the game to turn the camera. Independent of Camera swipe.",
+                        "一根手指按住虚拟游戏按键，再用另一根手指在游戏画面拖动转动视角；独立于普通滑动转视角设置。"),
+                () -> cfg.buttonCameraSwipe ? 1 : 0, v -> cfg.buttonCameraSwipe = v != 0);
         toggle(tr("Auto ZR", "自动 ZR"),
-                tr("Run with a sheathed weapon at full left-stick travel. The Auto ZR button toggles this independently.",
-                        "收刀且左摇杆接近满推时自动按 ZR 跑步；屏幕 Auto ZR 按钮可独立开关。菜单、拔刀或操作其他动作键时停止。"),
+                tr("Run with a sheathed weapon when moving the left stick past one-third. The Auto ZR button toggles this independently.",
+                        "收刀且左摇杆推动超过约三分之一时自动按 ZR 跑步；屏幕 Auto ZR 按钮可独立开关。菜单、拔刀或操作其他动作键时停止。"),
                 () -> cfg.autoZr ? 1 : 0, v -> RiseAutoZrSwitch.set(cfg, v != 0));
-        toggle(tr("Menu swipe", "菜单滑动"),
-                tr("Drag vertically through menu rows or horizontally through columns. Hunt camera and item gestures are separate.",
-                        "在游戏菜单空白区域上下滑动选择条目，左右滑动切换列。独立于镜头和狩猎道具栏滑动。"),
-                () -> cfg.menuSwipe ? 1 : 0, v -> cfg.menuSwipe = v != 0);
         action(tr("Monster lock button", "大型怪物锁定按键"),
                 tr("Tap Lock to select each target in the game's target list, then unlock. Hold it to unlock immediately.",
                         "轻点 Lock 依次锁定游戏目标列表中的大型怪物，循环末尾解锁；长按可直接解锁。在编辑布局中移动或隐藏。"),
@@ -1075,7 +1069,8 @@ final class SettingsMenu {
                 tr("A short tap on a stick, without moving it, presses it (L3 left, R3 right). Their own buttons are there too.", "轻点未移动的左、右摇杆可分别触发 L3、R3，也可使用独立按键。"),
                 () -> cfg.stickPress ? 1 : 0, v -> cfg.stickPress = v != 0);
         action(tr("Edit layout", "编辑布局"),
-                tr("Drag each control where you want it. At the top: its size, hide or show it, and back to the original.", "拖动控件以调整位置。顶部可更改大小、隐藏或显示控件，以及恢复默认布局。"),
+                tr("Drag controls, the quest map or item bar. Reset restores their original positions; item touch follows its bar.",
+                        "拖动控件、任务小地图或道具袋区域调整位置；道具触控区域同步移动，Reset 可恢复游戏原位置。顶部可调整按键大小与显示。"),
                 () -> {
                     dialog.dismiss();
                     activity.startEditing();
@@ -1426,7 +1421,8 @@ final class SettingsMenu {
         box.addView(alpha);
 
         final boolean button = Controls.isButton(c), stick = Controls.isStick(c),
-                menu = c == Controls.Ctl.MENU || c == Controls.Ctl.MOD;
+                menu = c == Controls.Ctl.MENU || c == Controls.Ctl.MOD
+                        || c == Controls.Ctl.AUTO_ZR || c == Controls.Ctl.TARGET_LOCK || c == Controls.Ctl.DPAD_TOGGLE;
         if (c != Controls.Ctl.DPAD)
             box.addView(pickRow(tr("Shape", "形状"), chinese ? new String[]{"默认", "圆形", "圆角方形", "方形"} : Controls.SHAPES, () -> cfg.shape[k], v -> cfg.shape[k] = v,
                     stick ? tr("The stick's base. Its own: the usual circle.", "摇杆底座的形状。默认使用圆形。")

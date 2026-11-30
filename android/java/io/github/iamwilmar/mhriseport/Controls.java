@@ -37,11 +37,14 @@ final class Controls {
     // Los controles en pantalla. Cada uno: dónde está su centro (fracción del ancho y del alto de la pantalla), su tamaño
     // (1: el suyo) y si se ve.
     enum Ctl {
-        LSTICK, RSTICK, DPAD, A, B, X, Y, L, R, ZL, ZR, MINUS, PLUS, L3, R3, MENU, MOD, AUTO_ZR, TARGET_LOCK, COMBO1, COMBO2, COMBO3, COMBO4,
-        COMBO5, COMBO6, COMBO7, COMBO8;
+        LSTICK, RSTICK, DPAD, A, B, X, Y, L, R, ZL, ZR, MINUS, PLUS, L3, R3, MENU, MOD, AUTO_ZR, TARGET_LOCK,
+        DPAD_TOGGLE, HUD_MAP, HUD_ITEMS, COMBO1, COMBO2, COMBO3, COMBO4,
+        COMBO5, COMBO6, COMBO7, COMBO8, HUD_WIREBUG, HUD_SCROLL, HUD_RADIAL, HUD_SHORTCUT;
 
-        boolean combo() { return ordinal() >= COMBO1.ordinal(); }
+        boolean combo() { return ordinal() >= COMBO1.ordinal() && ordinal() <= COMBO8.ordinal(); }
         int comboIndex() { return ordinal() - COMBO1.ordinal(); }
+        boolean hud() { return this == HUD_MAP || this == HUD_ITEMS || this == HUD_WIREBUG || this == HUD_SCROLL
+                || this == HUD_RADIAL || this == HUD_SHORTCUT; }
     }
 
     // La disposición tradicional: la de un mando, con todo a la vista. Sticks arriba a la izquierda y abajo a la derecha
@@ -67,6 +70,9 @@ final class Controls {
         {0.34f, 0.07f, 1}, // MOD (the MOD UI: only there with Lua scripts installed)
         {0.20f, 0.25f, 0.8f}, // AUTO_ZR
         {0.72f, 0.23f, 0.8f}, // TARGET_LOCK
+        {0.32f, 0.60f, 0.7f}, // DPAD_TOGGLE
+        {RiseMapLayout.HOME_X, RiseMapLayout.HOME_Y, 1}, // HUD_MAP (editor handle)
+        {RiseItemBarLayout.HOME_X, RiseItemBarLayout.HOME_Y, 1}, // HUD_ITEMS (editor handle)
         {0.69f, 0.36f, 1}, // COMBO1
         {0.69f, 0.56f, 1}, // COMBO2
         {0.62f, 0.36f, 1}, // COMBO3
@@ -75,6 +81,10 @@ final class Controls {
         {0.55f, 0.56f, 1}, // COMBO6
         {0.48f, 0.36f, 1}, // COMBO7
         {0.48f, 0.56f, 1}, // COMBO8
+        {RiseWirebugLayout.HOME_X, RiseWirebugLayout.HOME_Y, 1}, // HUD_WIREBUG
+        {RiseWeaponScrollLayout.HOME_X, RiseWeaponScrollLayout.HOME_Y, 1}, // HUD_SCROLL
+        {RiseRadialLayout.HOME_X, RiseRadialLayout.HOME_Y, 1}, // HUD_RADIAL
+        {RiseShortcutLayout.HOME_X, RiseShortcutLayout.HOME_Y, 1}, // HUD_SHORTCUT
     };
 
     // Combos are also the layout editor's added buttons (Add, or Copy as a new button): every button on the screen
@@ -101,10 +111,11 @@ final class Controls {
     int touchDeadzone = 8;      // % del radio del stick táctil
     boolean stickPress = true;  // un toque corto en un stick es L3 / R3
     boolean cameraSwipe = true; // dragging on the game (away from the controls) turns the camera
+    boolean buttonCameraSwipe = true;
     int swipeSpeed = 100;       // %: how far the camera turns for a drag
     boolean itemBarTouch = true; // the lower-right hunting HUD: tap to use, horizontal swipe to change items
     boolean autoZr = false;
-    boolean menuSwipe = true;
+    boolean floatingLeftStick = false;
     final float[][] place = new float[Ctl.values().length][3];
     final boolean[] shown = new boolean[Ctl.values().length];
     final int[] shape = new int[Ctl.values().length];  // SHAPES
@@ -181,6 +192,13 @@ final class Controls {
             case MOD: return "MOD UI";
             case AUTO_ZR: return "Auto ZR";
             case TARGET_LOCK: return "Lock";
+            case DPAD_TOGGLE: return "D-pad ±";
+            case HUD_MAP: return "Map / 地图";
+            case HUD_ITEMS: return "Items / 道具袋";
+            case HUD_WIREBUG: return "Wirebug / 翔虫";
+            case HUD_SCROLL: return "Weapon scroll / 技书";
+            case HUD_RADIAL: return "Radial / 轮盘";
+            case HUD_SHORTCUT: return "Shortcut / 快捷栏";
             case MINUS: return "−";
             case PLUS: return "+";
             default:
@@ -197,10 +215,11 @@ final class Controls {
         touchDeadzone = prefs.getInt("zona_tactil", touchDeadzone);
         stickPress = prefs.getBoolean("toque_stick", stickPress);
         cameraSwipe = prefs.getBoolean("camera_swipe", cameraSwipe);
+        buttonCameraSwipe = prefs.getBoolean("button_camera_swipe", buttonCameraSwipe);
         swipeSpeed = prefs.getInt("swipe_speed", swipeSpeed);
         itemBarTouch = prefs.getBoolean("item_bar_touch", itemBarTouch);
         autoZr = prefs.getBoolean("auto_zr", autoZr);
-        menuSwipe = prefs.getBoolean("menu_swipe", menuSwipe);
+        floatingLeftStick = prefs.getBoolean("floating_left_stick", floatingLeftStick);
         padDeadzone = prefs.getInt("zona_mando", padDeadzone);
         trigger = prefs.getInt("gatillo", trigger);
         rightAxes = prefs.getInt("stick_derecho", rightAxes);
@@ -216,7 +235,7 @@ final class Controls {
             String[] kv = item.split(":");
             if (kv.length != 2) continue;
             try {
-                Ctl c = Ctl.valueOf(kv[0]);
+                Ctl c = Ctl.valueOf(kv[0].equals("HUD_QUEST") ? "HUD_SCROLL" : kv[0]);
                 String[] v = kv[1].split(",");
                 place[c.ordinal()][0] = Float.parseFloat(v[0]);
                 place[c.ordinal()][1] = Float.parseFloat(v[1]);
@@ -245,6 +264,19 @@ final class Controls {
         }
         // Layouts saved before camera swipe had the right stick on: hide it once, like a new install
         if (prefs.getInt("layout_version", 1) < 2) shown[Ctl.RSTICK.ordinal()] = false;
+        clampHudPositions();
+    }
+
+    private void clampHudPositions() {
+        float[] map = place[Ctl.HUD_MAP.ordinal()], items = place[Ctl.HUD_ITEMS.ordinal()];
+        map[0] = RiseMapLayout.x(map[0]); map[1] = RiseMapLayout.y(map[1]);
+        items[0] = RiseItemBarLayout.x(items[0]); items[1] = RiseItemBarLayout.y(items[1]);
+        float[] wirebug = place[Ctl.HUD_WIREBUG.ordinal()], scroll = place[Ctl.HUD_SCROLL.ordinal()];
+        wirebug[0] = RiseWirebugLayout.x(wirebug[0]); wirebug[1] = RiseWirebugLayout.y(wirebug[1]);
+        scroll[0] = RiseWeaponScrollLayout.x(scroll[0]); scroll[1] = RiseWeaponScrollLayout.y(scroll[1]);
+        float[] radial = place[Ctl.HUD_RADIAL.ordinal()], shortcut = place[Ctl.HUD_SHORTCUT.ordinal()];
+        radial[0] = RiseRadialLayout.x(radial[0]); radial[1] = RiseRadialLayout.y(radial[1]);
+        shortcut[0] = RiseShortcutLayout.x(shortcut[0]); shortcut[1] = RiseShortcutLayout.y(shortcut[1]);
     }
 
     void save() {
@@ -270,9 +302,11 @@ final class Controls {
         e.putBoolean("tactil", touchOn).putInt("opacidad", opacity).putInt("tamano", size).putInt("vibracion", vibration)
                 .putBoolean("deslizar", slide).putInt("zona_tactil", touchDeadzone).putBoolean("toque_stick", stickPress)
                 .putInt("zona_mando", padDeadzone).putInt("gatillo", trigger).putInt("stick_derecho", rightAxes)
-                .putBoolean("camera_swipe", cameraSwipe).putInt("swipe_speed", swipeSpeed)
+                .putBoolean("camera_swipe", cameraSwipe).putBoolean("button_camera_swipe", buttonCameraSwipe)
+                .putInt("swipe_speed", swipeSpeed)
                 .putBoolean("item_bar_touch", itemBarTouch).putBoolean("auto_zr", autoZr)
-                .putBoolean("menu_swipe", menuSwipe).putBoolean("grid", grid)
+                .putBoolean("grid", grid)
+                .putBoolean("floating_left_stick", floatingLeftStick)
                 .putString("disposicion", layout.toString()).putInt("layout_version", 2);
         for (int i = 0; i < COMBOS; i++)
             e.putLong("combo" + i, combo[i]).putLong("combo_mando" + i, comboPad[i]).putInt("combo_key" + i, comboKey[i]);
@@ -312,8 +346,10 @@ final class Controls {
         org.json.JSONObject o = new org.json.JSONObject();
         o.put("format", "mhrise-touch-layout").put("version", 1);
         o.put("opacity", opacity).put("size", size).put("slide", slide).put("stickPress", stickPress)
-                .put("cameraSwipe", cameraSwipe).put("swipeSpeed", swipeSpeed).put("touchDeadzone", touchDeadzone)
-                .put("itemBarTouch", itemBarTouch).put("autoZr", autoZr).put("menuSwipe", menuSwipe);
+                .put("cameraSwipe", cameraSwipe).put("buttonCameraSwipe", buttonCameraSwipe)
+                .put("swipeSpeed", swipeSpeed).put("touchDeadzone", touchDeadzone)
+                .put("itemBarTouch", itemBarTouch).put("autoZr", autoZr)
+                .put("floatingLeftStick", floatingLeftStick);
         org.json.JSONObject controls = new org.json.JSONObject();
         for (Ctl c : Ctl.values()) {
             int k = c.ordinal();
@@ -347,14 +383,16 @@ final class Controls {
         slide = o.optBoolean("slide", slide);
         stickPress = o.optBoolean("stickPress", stickPress);
         cameraSwipe = o.optBoolean("cameraSwipe", cameraSwipe);
+        buttonCameraSwipe = o.optBoolean("buttonCameraSwipe", buttonCameraSwipe);
         swipeSpeed = clampInt(o.optInt("swipeSpeed", swipeSpeed), 25, 300);
         touchDeadzone = clampInt(o.optInt("touchDeadzone", touchDeadzone), 0, 50);
         itemBarTouch = o.optBoolean("itemBarTouch", itemBarTouch);
         autoZr = o.optBoolean("autoZr", autoZr);
-        menuSwipe = o.optBoolean("menuSwipe", menuSwipe);
+        floatingLeftStick = o.optBoolean("floatingLeftStick", floatingLeftStick);
         org.json.JSONObject controls = o.getJSONObject("controls");
         for (Ctl c : Ctl.values()) {
             org.json.JSONObject e = controls.optJSONObject(c.name());
+            if (e == null && c == Ctl.HUD_SCROLL) e = controls.optJSONObject("HUD_QUEST");
             if (e == null) continue;
             int k = c.ordinal();
             place[k][0] = (float) Math.max(0.02, Math.min(0.98, e.optDouble("x", place[k][0])));
@@ -375,6 +413,7 @@ final class Controls {
                 comboKey[c.comboIndex()] = e.optInt("key", 0);
             }
         }
+        clampHudPositions();
     }
 
     private static int clampInt(int v, int lo, int hi) { return Math.max(lo, Math.min(hi, v)); }
@@ -402,7 +441,7 @@ final class Controls {
     // the d-pad or the menu)
     static boolean isButton(Ctl c) {
         return c != null && c != Ctl.LSTICK && c != Ctl.RSTICK && c != Ctl.DPAD && c != Ctl.MENU && c != Ctl.MOD
-                && c != Ctl.AUTO_ZR && c != Ctl.TARGET_LOCK;
+                && c != Ctl.AUTO_ZR && c != Ctl.TARGET_LOCK && c != Ctl.DPAD_TOGGLE && !c.hud();
     }
 
     static boolean isStick(Ctl c) { return c == Ctl.LSTICK || c == Ctl.RSTICK; }

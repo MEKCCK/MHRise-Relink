@@ -34,11 +34,23 @@ static void check(const char *path, const game_profile::Profile &p) {
     const auto at = gfx->checks[0].at;
     bytes[at] ^= 1;
     assert(!graphics_profile::matches(*gfx, bytes.data(), bytes.size()));
+    assert(!graphics_profile::matches_settings(*gfx, bytes.data(), bytes.size()));
+    assert(graphics_profile::matches_quality(*gfx, bytes.data(), bytes.size()));
     bytes[at] ^= 1;
+    bytes[gfx->quality_setter] ^= 1;
+    assert(graphics_profile::matches_settings(*gfx, bytes.data(), bytes.size()));
+    assert(!graphics_profile::matches_quality(*gfx, bytes.data(), bytes.size()));
+    bytes[gfx->quality_setter] ^= 1;
     assert(pair_address(bytes, 0x3c464) == p.live.scene_manager_pointer);
     assert(pair_address(bytes, 0x364c0, 8) == p.live.runtime_type_pointer);
     assert(pair_address(bytes, jp ? 0x6b69a3c : 0x6b5e21c) == p.live.native_type_registry);
     assert(pair_address(bytes, gfx->quality_setter) == gfx->renderer);
+    assert(pair_address(bytes, gfx->dynamic_shadow_setter + 0x20) == gfx->shadows);
+    const uint32_t branch_at = gfx->dynamic_shadow_setter + 0x28;
+    const uint32_t branch = word(bytes, branch_at);
+    assert((branch & 0xfc000000) == 0x14000000);
+    const int64_t delta = int64_t(int32_t(branch << 6)) >> 4;
+    assert(int64_t(branch_at) + delta == gfx->shadow_invalidator);
     assert(pair_address(bytes, jp ? 0x7928c44 : 0x78a0c64) == gfx->shadows);
     assert(pair_address(bytes, jp ? 0x7928d6c : 0x78a0d8c) == gfx->lod);
     assert(pair_address(bytes, 0x72874) == gfx->occlusion_got);
@@ -52,6 +64,7 @@ static void check(const char *path, const game_profile::Profile &p) {
     for (auto [type, method, argc] : {
             std::tuple{"snow.player.PlayerManager", "findMasterPlayer", 0},
             {"snow.player.PlayerManager", "update", 0},
+            {"snow.player.PlayerManager", "GetType", 0},
             {"snow.player.PlayerBase", "isWeaponOn", 0}, {"snow.player.PlayerBase", "isInput", 0},
             {"snow.gui.GuiManager", "IsPlayerAllInputDisable", 0},
             {"snow.gui.GuiManager", "isMenuFullOpen", 0}, {"snow.gui.GuiManager", "isOpenHud", 0},
@@ -62,8 +75,64 @@ static void check(const char *path, const game_profile::Profile &p) {
             {"snow.enemy.EnemyCharacterBase", "get_isBossEnemy", 0},
             {"snow.enemy.EnemyCharacterBase", "isDieBehaviorActive", 0},
             {"via.SceneManager", "get_MainView", 0}, {"via.SceneView", "get_PrimaryCamera", 0},
-            {"via.Camera", "get_ViewMatrix", 0}, {"via.Camera", "get_ProjectionMatrix", 0}})
+            {"via.Camera", "get_ViewMatrix", 0}, {"via.Camera", "get_ProjectionMatrix", 0},
+            {"via.GameObject", "getComponent", 1}, {"via.gui.GUI", "get_View", 0},
+            {"via.gui.TransformObject", "get_Position", 0}, {"via.gui.TransformObject", "set_Position", 1},
+            {"via.gui.View", "get_ScreenSize", 0},
+            {"via.Point", ".ctor(System.Single,System.Single)", 2},
+            {"via.gui.PlayObject", "get_ActualVisible", 0}, {"via.gui.PlayObject", "get_Priority", 0},
+            {"via.gui.Control", "getHitChild(via.Point,System.Type)", 2},
+            {"via.gui.SelectItem", "get_ListIndex", 0}, {"via.gui.SelectItem", "get_CanSelect", 0},
+            {"via.gui.SelectItem", "get_CanDecide", 0}, {"via.gui.SelectItem", "get_Enabled", 0},
+            {"via.gui.ItemsControl", "get_SelectedIndex", 0},
+            {"via.gui.ItemsControl", "setSelectedIndex(System.Int32,System.Boolean)", 2},
+            {"snow.gui.GuiRootBaseBehavior", "isOpen", 0},
+            {"snow.gui.SnowGuiCommonBehavior.MenuListCtrlBase", "get_isKeyInput", 0},
+            {"snow.gui.SnowGuiCommonBehavior.MenuListCtrlBase", "get_IsDecideButtonEnable", 0},
+            {"snow.gui.SnowGuiCommonBehavior.MenuListCtrlBase", "updateDisp", 0},
+            {"snow.gui.SnowGuiCommonBehavior.ScrollListCtrlBase", "get_IsKeyInput", 0},
+            {"snow.gui.SnowGuiCommonBehavior.ScrollListCtrlBase", "updateDisp", 0},
+            {"snow.gui.SnowGuiCommonUtility.MenuListCursor", "setIndex(System.Int32)", 1},
+            {"snow.gui.SnowGuiCommonUtility.BoxMenuCursor", "setIndex(System.Int32)", 1},
+            {"snow.gui.SnowGuiCommonUtility.TabMenuCursor", "setIndex(System.Int32)", 1},
+            {"snow.gui.SnowGuiCommonUtility.MenuScrollCursor", "setIndex(System.Int32,System.Boolean)", 2},
+            {"snow.gui.SnowGuiCommonUtility.MenuScrollCursor", "get_dispMax", 0},
+            {"snow.gui.SnowGuiCommonUtility.MenuScrollCursor", "get_cursorIndex", 0},
+            {"snow.gui.SnowGuiCommonUtility.MenuScrollCursor", "get_scrollIndex", 0},
+            {"snow.gui.fsm.title.GuiTitleMenuFsmManager", "get_TitleMenuCursor", 0},
+            {"snow.gui.fsm.title.GuiTitleMenuFsmManager", "isOpenFsmGUI", 0},
+            {"snow.gui.fsm.title.GuiTitleMenuFsmManager", "getGuiFsmBehavior", 0},
+            {"snow.gui.fsm.startmenu.GuiStartMenuFsmManager", "getStartMenuCurrentCursor", 0},
+            {"snow.gui.fsm.startmenu.GuiStartMenuFsmManager", "get_IsStartMenuTopUpdate", 0},
+            {"snow.gui.fsm.itemshop.GuiItemShopFsmManager", "get_BuyMenuListCursor", 0},
+            {"snow.gui.fsm.itemshop.GuiItemShopFsmManager", "get_TopSubMenuCursor", 0},
+            {"snow.gui.fsm.itembox.GuiItemBoxFsmManager", "get_ActiveInventoryType", 0},
+            {"snow.gui.fsm.itembox.GuiItemBoxFsmManager", "get_ItemMenuBoxCursor", 0},
+            {"snow.gui.GuiManager", "get_refGuiItemBoxWindow", 0}})
         assert(db.lookup_method(db.find(type), method, argc));
+    for (auto [type, name] : {
+            std::pair{"snow.gui.GuiManager", "_guiFsmManagerBehaviorList"},
+            {"snow.gui.GuiRootBaseBehavior", "view_root"},
+            {"snow.gui.fsm.title.GuiTitleMenu", "_scrL_MenuList"},
+            {"snow.gui.fsm.startmenu.GuiStartMenu", "_MenuList"},
+            {"snow.gui.fsm.itemshop.GuiItemShop", "_FacilityMenu"},
+            {"snow.gui.fsm.itemshop.GuiItemShop", "_BuyWindow"},
+            {"snow.gui.SnowGuiCommonBehavior.FacilityCommonMenu", "_TopMenuList"},
+            {"snow.gui.SnowGuiCommonBehavior.FacilityCommonMenu", "_TopSubMenuList"},
+            {"snow.gui.SnowGuiCommonBehavior.BuyWindow", "_ScrLItemList"},
+            {"snow.gui.fsm.itembox.GuiItemBoxMenu", "_ScrLTopMenuList"},
+            {"snow.gui.GuiItemBoxWindow", "_ItemBoxItemListGrid"},
+            {"snow.gui.fsm.itembox.GuiItemBoxFsmManager.ItemBoxActiveInventoryType", "ITEMBOX"}})
+        assert(db.lookup_field(db.find(type), name) >= 0);
+    for (auto [type, name, expected] : {
+            std::tuple{"snow.gui.QuestUIManager", "refMapBehavior", "snow.gui.GuiQuestHudMapWindow"},
+            {"snow.gui.GuiQuestHudMapWindow", "_view", "via.gui.View"},
+            {"snow.gui.GuiManager", "guiHudItemActionSliderUIObject", "via.GameObject"},
+            {"via.Size", "w", "System.Single"}, {"via.Size", "h", "System.Single"}}) {
+        const auto owner = db.find(type);
+        const auto f = db.lookup_field(owner, name);
+        assert(f >= 0 && db.field(size_t(f), owner).type == db.find(expected));
+    }
     auto target = db.find("snow.camera.TargetCameraManager");
     auto list = db.lookup_method(target, "GetTargetEnemyList", 0);
     auto result = db.full_name(db.parameter_type(db.signature_offset(list), 0));

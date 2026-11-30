@@ -383,6 +383,20 @@ bool create(VkContext& c, bool system_driver) {
             if (strcmp(e.extensionName, name) == 0) return true;
         return false;
     };
+    VkPhysicalDeviceDepthBiasControlFeaturesEXT bias_control{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_BIAS_CONTROL_FEATURES_EXT};
+    bool depth_bias_control = false;
+    if (has_ext(VK_EXT_DEPTH_BIAS_CONTROL_EXTENSION_NAME)) {
+        VkPhysicalDeviceFeatures2 query{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+        query.pNext = &bias_control;
+        vkGetPhysicalDeviceFeatures2(c.gpu, &query);
+        if (bias_control.depthBiasControl && bias_control.leastRepresentableValueForceUnormRepresentation) {
+            bias_control.floatRepresentation = bias_control.depthBiasExact = VK_FALSE;
+            bias_control.pNext = const_cast<void*>(dci.pNext);
+            dci.pNext = &bias_control;
+            device_ext.push_back(VK_EXT_DEPTH_BIAS_CONTROL_EXTENSION_NAME);
+            depth_bias_control = true;
+        }
+    }
     VkPhysicalDeviceDescriptorIndexingFeaturesEXT indexing_query{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES_EXT};
     VkPhysicalDeviceDescriptorIndexingFeaturesEXT indexing{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES_EXT};
     if (has_ext(VK_EXT_DESCRIPTOR_INDEXING_EXTENSION_NAME)) {
@@ -436,6 +450,7 @@ bool create(VkContext& c, bool system_driver) {
         c.nonuniform_sampled = c.custom_border_color = c.filter_minmax = false;
         float16.shaderFloat16 = VK_FALSE;
         draw_indirect_count = false;
+        depth_bias_control = false;
         dci.pNext = nullptr;
         dci.enabledExtensionCount = 1;
         r = vkCreateDevice(c.gpu, &dci, nullptr, &c.device);
@@ -446,6 +461,8 @@ bool create(VkContext& c, bool system_driver) {
     }
     vkGetDeviceQueue(c.device, c.queue_family, 0, &c.queue);
     driver::check();
+    if (depth_bias_control)
+        c.set_depth_bias2 = reinterpret_cast<PFN_vkCmdSetDepthBias2EXT>(vkGetDeviceProcAddr(c.device, "vkCmdSetDepthBias2EXT"));
     c.shader_float16 = float16.shaderFloat16;
     if (draw_indirect_count) {
         c.draw_indexed_indirect_count = reinterpret_cast<PFN_vkCmdDrawIndexedIndirectCountKHR>(

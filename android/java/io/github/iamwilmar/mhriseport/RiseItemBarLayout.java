@@ -1,7 +1,7 @@
 package io.github.iamwilmar.mhriseport;
 
 final class RiseItemBarLayout {
-    static final float HOME_X = 0.83f, HOME_Y = 0.91f, WIDTH = 0.34f, HEIGHT = 0.18f;
+    static final float HOME_X = 0.83f, HOME_Y = 0.91f, WIDTH = 0.08f, HEIGHT = 0.12f;
     static float x(float value) {
         return Float.isFinite(value) ? Math.max(WIDTH / 2, Math.min(1 - WIDTH / 2, value)) : HOME_X;
     }

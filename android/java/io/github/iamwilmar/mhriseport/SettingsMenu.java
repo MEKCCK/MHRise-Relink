@@ -1,6 +1,7 @@
 package io.github.iamwilmar.mhriseport;
 
 import android.app.Dialog;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
@@ -20,6 +21,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.io.File;
 import java.io.IOException;
@@ -581,6 +583,10 @@ final class SettingsMenu {
                 tr("A shader the game hasn't used before is translated in the background, and what needs it shows a moment "
                         + "late the first time. Off: the game stops until it's translated (a short freeze).", "后台翻译首次出现的着色器，对应物体可能稍晚显示。关闭后游戏会等待翻译完成。"),
                 "no_async_shaders", true);
+        flag(tr("Async SPIR-V optimization", "异步 SPIR-V 优化"),
+                tr("Compute shaders use a plain translation first, then spirv-opt runs in the background and the optimized module is used when ready. Turn this off if a driver has problems with the optimized result.",
+                        "计算着色器先使用普通翻译，再由后台运行 spirv-opt；完成后切换到优化模块。若驱动对优化结果有问题可关闭。"),
+                "sync_spirv_opt", true);
         flag(tr("Pipelines on one thread", "单线程管线编译"),
                 tr("No background threads or warm-up: more stutter, but some drivers crash building several at once "
                         + "(PowerVR is like that by itself). Takes effect on the next start.", "关闭后台编译及预热，可能增加卡顿，适用于并行编译会崩溃的驱动。PowerVR 默认启用。下次启动生效。"),
@@ -1024,6 +1030,10 @@ final class SettingsMenu {
                     cfg.vibration = v;
                     activity.tick();
                 });
+        toggle(tr("Android Back opens settings", "安卓返回键打开设置"),
+                tr("Use the Android system Back key or left-edge gesture to open settings. Controller Back remains the game's minus button.",
+                        "使用安卓系统返回键或左侧边缘手势打开设置；手柄返回键仍作为游戏的减号键。"),
+                () -> cfg.androidBackOpensSettings ? 1 : 0, v -> cfg.androidBackOpensSettings = v != 0);
         toggle(tr("Slide between buttons", "滑动切换按键"),
                 tr("A finger moving from one button to another lets go of the first and presses the second, without lifting.", "手指从一个按键滑到另一个时，松开前一个并按下后一个，无需抬手。"),
                 () -> cfg.slide ? 1 : 0, v -> cfg.slide = v != 0);
@@ -1075,6 +1085,9 @@ final class SettingsMenu {
                     dialog.dismiss();
                     activity.startEditing();
                 });
+        action(tr("Layout presets (20)", "布局预设（20 套）"),
+                tr("Save and switch between 20 independent touch layouts, including button positions, styles and pictures.",
+                        "保存并切换 20 套独立触控布局，包含按键位置、外观和图片。"), this::showLayoutPresets);
         action(tr("Export layout", "导出布局"), tr("Saves the whole touch layout to a file: where each control is, its look and pictures, "
                 + "and the combos with their controller buttons. To keep it, or give it to someone.", "将所有控件的位置、外观、图片，以及组合键和实体手柄绑定保存到文件。"), () -> {
                     dialog.dismiss();
@@ -1097,6 +1110,99 @@ final class SettingsMenu {
         if (!cfg.shown[Controls.Ctl.RSTICK.ordinal()] && !cfg.cameraSwipe)
             note(tr("The right stick is hidden and camera swipe is off: nothing on the screen turns the camera. Show the stick "
                     + "in Edit layout, or turn camera swipe on.", "右摇杆已隐藏，滑动视角也已关闭。若要用触屏转动镜头，请在编辑布局中显示右摇杆，或开启滑动视角。"));
+    }
+
+    private void showLayoutPresets() {
+        Dialog presets = new Dialog(activity);
+        presets.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout root = new LinearLayout(activity);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackground(plate(PANEL, 2, 0));
+        LinearLayout top = new LinearLayout(activity);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.setPadding(dp(16), dp(8), dp(8), dp(8));
+        TextView title = text(tr("Touch layout presets", "触控布局预设"), 18, GOLD, true);
+        TextView close = text("✕", 20, CREAM, false);
+        close.setPadding(dp(12), dp(2), dp(12), dp(2));
+        close.setBackground(plate(0xFF1A0C09, 1, 2));
+        close.setOnClickListener(v -> presets.dismiss());
+        top.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        top.addView(close);
+        root.addView(top);
+        root.addView(rule(RED, 2));
+        root.addView(rule(GREEN, 1));
+        LinearLayout items = new LinearLayout(activity);
+        items.setOrientation(LinearLayout.VERTICAL);
+        items.setPadding(dp(10), dp(6), dp(10), dp(10));
+        for (int slot = 1; slot <= LayoutFiles.PRESET_COUNT; slot++) {
+            final int number = slot;
+            boolean saved = LayoutFiles.hasPreset(activity.getFilesDir(), slot);
+            LinearLayout row = new LinearLayout(activity);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(10), dp(6), dp(8), dp(6));
+            row.setBackground(plate(ROW, 1, 2));
+            String name = tr("Preset " + String.format(java.util.Locale.ROOT, "%02d", slot),
+                    String.format(java.util.Locale.ROOT, "预设 %02d", slot));
+            TextView label = text(name + (saved ? "  ✓" : "  ·"), 15, saved ? GOLD : DIM, saved);
+            row.addView(label, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            if (saved) {
+                TextView apply = button(tr("Apply", "应用"), true);
+                apply.setOnClickListener(v -> applyPreset(presets, number));
+                row.addView(apply, new LinearLayout.LayoutParams(dp(78), dp(38)));
+            }
+            TextView save = button(tr("Save", "保存"), false);
+            LinearLayout.LayoutParams saveParams = new LinearLayout.LayoutParams(dp(78), dp(38));
+            saveParams.leftMargin = dp(6);
+            save.setOnClickListener(v -> {
+                if (LayoutFiles.hasPreset(activity.getFilesDir(), number)) {
+                    new AlertDialog.Builder(activity)
+                            .setTitle(tr("Replace preset?", "覆盖此预设？"))
+                            .setMessage(name)
+                            .setNegativeButton(tr("Cancel", "取消"), null)
+                            .setPositiveButton(tr("Replace", "覆盖"), (d, which) -> savePreset(presets, number))
+                            .show();
+                } else savePreset(presets, number);
+            });
+            row.addView(save, saveParams);
+            LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            rowParams.topMargin = dp(4);
+            items.addView(row, rowParams);
+        }
+        ScrollView scroll = new ScrollView(activity);
+        scroll.addView(items);
+        root.addView(scroll);
+        presets.setContentView(root);
+        Window window = presets.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            DisplayMetrics metrics = activity.getResources().getDisplayMetrics();
+            window.setLayout(Math.min(dp(520), (int) (metrics.widthPixels * 0.8f)), (int) (metrics.heightPixels * 0.82f));
+        }
+        presets.show();
+    }
+
+    private void savePreset(Dialog presets, int slot) {
+        try {
+            LayoutFiles.savePreset(cfg, activity.getFilesDir(), slot);
+            presets.dismiss();
+            showLayoutPresets();
+            Toast.makeText(activity, tr("Layout saved", "布局已保存"), Toast.LENGTH_SHORT).show();
+        } catch (IOException | RuntimeException e) {
+            Toast.makeText(activity, tr("Could not save layout: ", "保存布局失败：") + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void applyPreset(Dialog presets, int slot) {
+        try {
+            LayoutFiles.loadPreset(cfg, activity.getFilesDir(), slot);
+            cfg.saveNow();
+            changed();
+            presets.dismiss();
+            Toast.makeText(activity, tr("Layout applied", "布局已应用"), Toast.LENGTH_SHORT).show();
+        } catch (IOException | RuntimeException e) {
+            Toast.makeText(activity, tr("Could not apply layout: ", "应用布局失败：") + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
     }
 
     private void buildCombos() {
@@ -1364,6 +1470,7 @@ final class SettingsMenu {
     // or a copy of a console button as a new one (a combo of that button alone, so a controller button can fire it too)
     void editControl(Controls.Ctl c) {
         final int k = c.ordinal();
+        final boolean customIcon = Controls.isCustomIcon(c, cfg.image[k]);
         final Dialog d = new Dialog(activity);
         d.requestWindowFeature(Window.FEATURE_NO_TITLE);
         LinearLayout box = new LinearLayout(activity);
@@ -1423,17 +1530,17 @@ final class SettingsMenu {
         final boolean button = Controls.isButton(c), stick = Controls.isStick(c),
                 menu = c == Controls.Ctl.MENU || c == Controls.Ctl.MOD
                         || c == Controls.Ctl.AUTO_ZR || c == Controls.Ctl.TARGET_LOCK || c == Controls.Ctl.DPAD_TOGGLE;
-        if (c != Controls.Ctl.DPAD)
+        if (c != Controls.Ctl.DPAD && !customIcon)
             box.addView(pickRow(tr("Shape", "形状"), chinese ? new String[]{"默认", "圆形", "圆角方形", "方形"} : Controls.SHAPES, () -> cfg.shape[k], v -> cfg.shape[k] = v,
                     stick ? tr("The stick's base. Its own: the usual circle.", "摇杆底座的形状。默认使用圆形。")
                           : tr("Its own: the usual look (a combo of one button looks like that button).", "默认使用原有外观，单键组合与对应的按键外观一致。")));
-        if (button || menu)
+        if ((button || menu) && !customIcon)
             box.addView(pickRow(tr("Icon", "图标"), chinese ? new String[]{"无（文字）", "上箭头", "下箭头", "左箭头", "右箭头", "星形", "菱形", "盾牌", "刀刃", "准星", "短横线"} : Controls.ICONS, () -> cfg.icon[k], v -> cfg.icon[k] = v,
                     menu ? (c == Controls.Ctl.MOD ? tr("An icon instead of MOD.", "用图标替换 MOD 文字。") : tr("An icon instead of the gear.", "用图标替换齿轮。")) : tr("An icon instead of the button's letters.", "用图标替换按键文字。")));
         final TextView edgeValue = text("", 16, GOLD, false);
         Runnable showEdge = () -> edgeValue.setText(cfg.outline[k] == 0 ? tr("None", "无") : cfg.outline[k] + " %");
         showEdge.run();
-        box.addView(rowView(tr("Outline", "描边"), edgeValue, tr("The width of its bronze edge (0: none).", "铜色边框宽度，0 表示无边框。")));
+        if (!customIcon) box.addView(rowView(tr("Outline", "描边"), edgeValue, tr("The width of its bronze edge (0: none).", "铜色边框宽度，0 表示无边框。")));
         SeekBar edge = new SeekBar(activity);
         edge.setMax(300);
         edge.setProgress(cfg.outline[k]);
@@ -1450,8 +1557,8 @@ final class SettingsMenu {
         });
         edge.setPadding(dp(16), dp(10), dp(16), dp(10));
         goldBar(edge);
-        box.addView(edge);
-        box.addView(pickRow(tr("Colour", "颜色"), chinese ? new String[]{"酒红（游戏默认）", "黑色", "深红", "藏蓝", "墨绿", "紫色", "灰蓝", "透明"} : Controls.COLORS, () -> cfg.color[k], v -> cfg.color[k] = v,
+        if (!customIcon) box.addView(edge);
+        if (!customIcon) box.addView(pickRow(tr("Colour", "颜色"), chinese ? new String[]{"酒红（游戏默认）", "黑色", "深红", "藏蓝", "墨绿", "紫色", "灰蓝", "透明"} : Controls.COLORS, () -> cfg.color[k], v -> cfg.color[k] = v,
                 stick ? tr("The stick's base and knob. Clear: only the edges, the game showing through.", "摇杆底座与摇杆帽的颜色。透明时仅显示轮廓。")
                       : tr("Its plate. Clear: only its edge, the game showing through.", "按键底色。透明时仅显示轮廓。")));
         final TextView labelValue = text("", 16, GOLD, false);
@@ -1466,25 +1573,28 @@ final class SettingsMenu {
                     showLabel.run();
                     changed();
                 }));
-        if (button || menu) box.addView(labelRow);
+        if ((button || menu) && !customIcon) box.addView(labelRow);
         final TextView imageValue = text(cfg.image[k] ? tr("Yours  ▾", "自定义  ▾") : tr("None  ▾", "无  ▾"), 16, GOLD, false);
-        LinearLayout imageRow = rowView(tr("Picture", "图像"), imageValue,
-                (stick ? tr("An image of yours as the stick's knob (it moves with your thumb)", "使用自选图片作为随手指移动的摇杆帽")
+        LinearLayout imageRow = rowView(tr(button ? "Custom button icon" : "Picture", button ? "自定义按键图标" : "图像"), imageValue,
+                (button ? tr("Replace this button's drawing with your image; its original shape and proportions are kept.",
+                                  "图片保留原始形状和比例；可见轮廓就是触控范围。")
+                       : stick ? tr("An image of yours as the stick's knob (it moves with your thumb)", "使用自选图片作为随手指移动的摇杆帽")
                        : tr("An image of yours instead of its drawing", "使用自选图片替换控件图案"))
                         + tr(", kept with the layout (and in exported layouts). Pressed, it darkens.", "，图片随布局保存和导出。按下时图片会变暗。"));
         imageRow.setOnClickListener(v -> dropDown(tr("Picture", "图像"), cfg.image[k] ? new String[] {tr("Choose another…", "更换图片…"), tr("Remove", "移除")}
                                                                             : new String[] {tr("Choose an image…", "选择图片…")}, -1, i -> {
             if (i == 1) {
                 cfg.clearImage(c);
-                imageValue.setText(tr("None  ▾", "无  ▾"));
                 changed();
+                d.dismiss();
+                editControl(c);
                 return;
             }
             d.dismiss();
-            activity.pickImage(c, () -> editControl(c));  // (the dialog again, with the picture)
+            activity.pickImage(c, () -> editControl(c));
         }));
         box.addView(imageRow);
-        box.addView(pickRow(tr("Picture shape", "图片形状"), new String[] {stick ? tr("Cut round", "裁成圆形") : tr("Cut to the button", "裁成按键形状"), tr("The picture's own", "原图比例")},
+        if (!button || !customIcon) box.addView(pickRow(tr("Picture shape", "图片形状"), new String[] {stick ? tr("Cut round", "裁成圆形") : tr("Cut to the button", "裁成按键形状"), tr("The picture's own", "原图比例")},
                 () -> cfg.fit[k] ? 1 : 0, v -> cfg.fit[k] = v != 0,
                 stick ? tr("Cut round: the picture fills the knob, with its edge. The picture's own: only the picture, "
                         + "in its proportions (the stick still takes touches on its whole base).", "裁成圆形会填满摇杆帽并保留边框。原图比例仅显示图片，整个底座仍可触控。")
@@ -2107,7 +2217,7 @@ final class SettingsMenu {
         "capture_button", "count_check", "depth_gequal", "dock_mode", "effects_lower", "effects_lowest", "fast_depth", "fps_20", "fps_25", "fps_40",
         "fps_45", "gpu_occlusion", "hud_battery", "hud_cpu", "hud_frametime", "hud_gpu", "hud_ram", "hud_shaders", "no_hud_battery", "no_hud_cpu",
         "no_hud_frametime", "no_hud_gpu", "no_hud_ram", "no_hud_shaders", "lsfg_no_guard", "keep_dead_functions", "log_lines", "low_memory", "model_detail_high", "model_detail_low",
-        "model_detail_lowest", "model_detail_min", "no_adpf", "no_af", "no_affinity", "no_ao", "no_async_shaders", "no_bindless_arrays", "no_bloom",
+        "model_detail_lowest", "model_detail_min", "no_adpf", "no_af", "no_affinity", "no_ao", "no_async_shaders", "sync_spirv_opt", "no_bindless_arrays", "no_bloom",
         "no_chromatic_aberration", "no_depth_of_field", "no_dynamic_resolution", "no_dynamic_shadows",
         "no_effect_ssr", "no_film_grain", "no_foliage_sway", "no_fps", "no_fsr", "no_fxaa", "no_god_rays",
         "no_gpu_occlusion", "no_int_attribs", "no_lens_flare", "no_motion_blur", "no_quad_derivatives", "no_readback_copies",

@@ -26,7 +26,6 @@ final class TouchPad extends View {
     interface Host {
         void send(long buttons, int sticksOn, float lx, float ly, float rx, float ry);
         int gameTouchState();
-        float gameContentRight(int width, int height);
         void targetLock(int action);
         void hudPosition(int part, float x, float y);
         void menuPoint(int action, float x, float y);
@@ -119,7 +118,7 @@ final class TouchPad extends View {
 
     // A picture's own shape, for touches: in each row, the first and the last pixel that isn't (nearly) see-through.
     // Between them counts as inside, so holes in the picture still take the finger. A picture with too little of it
-    // solid (a thin outline, a faint mark) isn't used as a shape: its square's inscribed circle is, as for others.
+    // visible pixels isn't used as a shape: its regular control bounds are used instead.
     private static final class Outline {
         int[] left, right;
         boolean usable;
@@ -143,7 +142,7 @@ final class TouchPad extends View {
                 o.right[y] = r;
                 if (l >= 0) solid += r - l + 1;
             }
-            o.usable = solid >= (long) w * h * 25 / 100;
+            o.usable = solid > 0;
             return o;
         }
     }
@@ -152,7 +151,9 @@ final class TouchPad extends View {
     // For a picture in its own shape: the touch inside it (true), outside (false), or no shape to go by (null)
     private Boolean insidePicture(Ctl c, float x, float y) {
         // (a stick's picture is its knob, which moves: the stick is touched on its base, as always)
-        if (!cfg.image[c.ordinal()] || !cfg.fit[c.ordinal()] || Controls.isStick(c)) return null;
+        int k = c.ordinal();
+        boolean customIcon = Controls.isCustomIcon(c, cfg.image[k]);
+        if (!cfg.image[k] || Controls.isStick(c) || (!customIcon && !cfg.fit[k])) return null;
         android.graphics.Bitmap b = bitmap(c);
         Outline o = shapes[c.ordinal()];
         if (b == null || o == null || !o.usable) return null;
@@ -211,7 +212,6 @@ final class TouchPad extends View {
     private static final Ctl[] HUD_PARTS = {Ctl.HUD_MAP, Ctl.HUD_ITEMS, Ctl.HUD_WIREBUG, Ctl.HUD_SCROLL,
             Ctl.HUD_RADIAL, Ctl.HUD_SHORTCUT};
     private final float[] publishedHud = new float[HUD_PARTS.length * 2];
-    private float gameContentRight = 1;
     private int gameState = RiseGameState.MENU;
     private boolean inputActive = true;
     private final Runnable assistPoll = () -> {
@@ -477,7 +477,8 @@ final class TouchPad extends View {
                     }
                 } else {
                     press(f, true);
-                    f.buttonCameraCandidate = cfg.buttonCameraSwipe && buttonCameraSwipe.down(f.id,
+                    f.buttonCameraCandidate = cfg.buttonCameraSwipe && f.ctl != Ctl.LSTICK && f.ctl != Ctl.RSTICK
+                            && buttonCameraSwipe.down(f.id,
                             buttonHeld(), f.x, f.y, getHeight());
                 }
                 break;
@@ -521,7 +522,7 @@ final class TouchPad extends View {
                                 py = Math.round(py / g) * g;
                             }
                             if (f.ctl == Ctl.HUD_MAP) {
-                                p[0] = RiseMapLayout.x(px / getWidth(), gameContentRight);
+                                p[0] = RiseMapLayout.x(px / getWidth());
                                 p[1] = RiseMapLayout.y(py / getHeight());
                             } else if (f.ctl == Ctl.HUD_ITEMS) {
                                 p[0] = RiseItemBarLayout.x(px / getWidth());
@@ -919,9 +920,6 @@ final class TouchPad extends View {
 
     @Override protected void onSizeChanged(int w, int h, int oldW, int oldH) {
         super.onSizeChanged(w, h, oldW, oldH);
-        gameContentRight = host.gameContentRight(w, h);
-        float[] map = cfg.place[Ctl.HUD_MAP.ordinal()];
-        map[0] = RiseMapLayout.x(map[0], gameContentRight);
         publishHudLayout();
         dirtyGlyphs = -1L;
     }
@@ -1157,13 +1155,15 @@ final class TouchPad extends View {
             return;
         }
         if (Controls.isButton(ctl) && (cfg.styled(ctl) || single(ctl))) {
+            boolean customIcon = Controls.isCustomIcon(ctl, picture != null);
             // (a button with a look of its own; a combo of one button looks like that button; tap to hold shows a dot)
             int shape = cfg.shape[k];
-            if (shape == 0) shape = ctl.combo() && !single(ctl) ? 2 : 1;
+            if (shape == 0) shape = !customIcon && ctl.combo() && !single(ctl) ? 2 : 1;
             String text = cfg.label[k] != null ? cfg.label[k]
                     : ctl.combo() ? Controls.names(cfg.combo[ctl.comboIndex()]) : buttonText(ctl);
             glyphs.custom(c, x, y, r, shape, cfg.icon[k], text, cfg.hold[k], down, a, Controls.COLOR_FILLS[cfg.color[k]],
-                    picture, cfg.outline[k] / 100f, cfg.fit[k]);
+                    picture, cfg.outline[k] / 100f,
+                    customIcon || cfg.fit[k]);
             return;
         }
         switch (ctl) {

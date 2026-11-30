@@ -7,6 +7,7 @@ replace existing I2F black-line fixes, or attempt the deferred moving-scene flic
 
 | Feature | Implementation | Behavior |
 | --- | --- | --- |
+| Custom touch-button icon | Controls.isCustomIcon, SettingsMenu, TouchPad | Replaces an existing on-screen game button's default drawing with a user image; original proportions and alpha silhouette are kept without clipping to preset shapes. Existing layout image import/export is reused. |
 | Auto ZR | android/java/io/github/iamwilmar/mhriseport/RiseAutoZr.java | One-third touch-stick travel, sheathed weapon, gameplay input enabled; native ZR with hysteresis. Action buttons suspend it. |
 | Auto ZR switch | RiseAutoZrSwitch.java | Separate on-screen control and settings switch; saved in controls preferences and layout exports. |
 | Large-monster lock | RiseTargetLock.java, runtime/src/loader/rise_target_lock.lua.h | Tap Lock to cycle eligible living large monsters, then unlock. Hold at least 500 ms to unlock. Restores the previous camera mode. |
@@ -19,7 +20,7 @@ replace existing I2F black-line fixes, or attempt the deferred moving-scene flic
 | Map layout | RiseMapLayout.java, rise_map_layout.lua.h | The layout editor moves the quest minimap through its own game View transform. |
 | Item-bar layout | RiseItemBarLayout.java, rise_item_layout.lua.h | Separate game View transform and matching item-bar touch-region offset. |
 | Wirebug and quest-book layout | RiseWirebugLayout.java, rise_quest_layout.lua.h | Independent editor handles and transforms; the JP HUD's `root_HunterWire` and quest target's `_pnl_top` are moved separately. |
-| Weapon scroll / 技书 | RiseWeaponScrollLayout.java, rise_weapon_scroll_layout.lua.h | Independent editor handle and transform for the complete weapon-technique panel, including icons, button prompts and text. |
+| Weapon scroll / 技书 | RiseWeaponScrollLayout.java, rise_weapon_scroll_layout.lua.h | One editor handle moves the dedicated weapon-technique View once; its scroll icon, diamond base and prompts retain their game-defined relative positions. Other HUD Views remain independent. |
 | HUD transform scheduling | rise_hud_layout.cpp, rise_hud_transform.lua.h | Each HUD module keeps only numeric transform state. Zero offset restores the game position; stable offsets are rechecked at 250 ms rather than every frame. |
 | Touch output | RiseTouchOutput.java | Suppresses identical JNI input packets, preserves stick ownership/release edges, and reduces idle polling without changing the renderer's frame rate. |
 | Button-assisted camera swipe | RiseButtonCameraSwipe.java | A second finger can turn the camera after a virtual game button is held; independent of the ordinary camera-swipe setting. |

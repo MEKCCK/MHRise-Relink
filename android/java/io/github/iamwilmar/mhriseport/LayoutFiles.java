@@ -13,6 +13,8 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.StandardCopyOption;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
@@ -24,6 +26,7 @@ final class LayoutFiles {
     private LayoutFiles() {}
 
     static final int MAX_SIDE = 256;
+    static final int PRESET_COUNT = 20;
     private static final int MAX_ENTRY = 4 << 20;  // (a picture or the json: more than this isn't ours)
 
     // An image from the system's picker, made small enough for a button
@@ -57,29 +60,72 @@ final class LayoutFiles {
         OutputStream os = cr.openOutputStream(uri, "w");
         if (os == null) throw new IOException("can't write there");
         try (ZipOutputStream zip = new ZipOutputStream(os)) {
-            zip.putNextEntry(new ZipEntry("layout.json"));
+            writeArchive(cfg, zip);
+        }
+    }
+
+    static File presetFile(File filesDir, int slot) {
+        if (slot < 1 || slot > PRESET_COUNT) throw new IllegalArgumentException("preset slot");
+        return new File(new File(filesDir, "touch_layout_presets"), String.format(java.util.Locale.ROOT, "%02d.zip", slot));
+    }
+
+    static boolean hasPreset(File filesDir, int slot) { return presetFile(filesDir, slot).isFile(); }
+
+    static void savePreset(Controls cfg, File filesDir, int slot) throws IOException {
+        File target = presetFile(filesDir, slot);
+        File directory = target.getParentFile();
+        if (!directory.isDirectory() && !directory.mkdirs()) throw new IOException("can't create preset folder");
+        File temporary = new File(directory, target.getName() + ".new");
+        try {
+            try (FileOutputStream out = new FileOutputStream(temporary); ZipOutputStream zip = new ZipOutputStream(out)) {
+                writeArchive(cfg, zip);
+                zip.finish();
+                zip.flush();
+                out.getFD().sync();
+            }
             try {
-                zip.write(cfg.toJson().toString(2).getBytes(StandardCharsets.UTF_8));
-            } catch (org.json.JSONException e) {
-                throw new IOException(e.getMessage());
+                Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
             }
+        } finally {
+            Files.deleteIfExists(temporary.toPath());
+        }
+    }
+
+    static void loadPreset(Controls cfg, File filesDir, int slot) throws IOException {
+        File preset = presetFile(filesDir, slot);
+        if (!preset.isFile()) throw new IOException("preset is empty");
+        importArchive(cfg, Files.newInputStream(preset.toPath()));
+    }
+
+    private static void writeArchive(Controls cfg, ZipOutputStream zip) throws IOException {
+        zip.putNextEntry(new ZipEntry("layout.json"));
+        try {
+            zip.write(cfg.toJson().toString(2).getBytes(StandardCharsets.UTF_8));
+        } catch (org.json.JSONException e) {
+            throw new IOException(e.getMessage());
+        }
+        zip.closeEntry();
+        for (Controls.Ctl c : Controls.Ctl.values()) {
+            if (!cfg.image[c.ordinal()]) continue;
+            zip.putNextEntry(new ZipEntry("images/" + c.name() + ".png"));
+            zip.write(Files.readAllBytes(cfg.imageFile(c).toPath()));
             zip.closeEntry();
-            for (Controls.Ctl c : Controls.Ctl.values()) {
-                if (!cfg.image[c.ordinal()]) continue;
-                zip.putNextEntry(new ZipEntry("images/" + c.name() + ".png"));
-                zip.write(Files.readAllBytes(cfg.imageFile(c).toPath()));
-                zip.closeEntry();
-            }
         }
     }
 
     // Replaces the layout with the file's. Nothing changes if the file isn't a layout (the json is read first, the
     // pictures only once it was).
     static void importFrom(Controls cfg, ContentResolver cr, Uri uri) throws IOException {
-        String json = null;
-        java.util.Map<String, byte[]> pictures = new java.util.HashMap<>();
         InputStream is = cr.openInputStream(uri);
         if (is == null) throw new IOException("can't read it");
+        importArchive(cfg, is);
+    }
+
+    private static void importArchive(Controls cfg, InputStream is) throws IOException {
+        String json = null;
+        java.util.Map<String, byte[]> pictures = new java.util.HashMap<>();
         try (ZipInputStream zip = new ZipInputStream(is)) {
             for (ZipEntry e; (e = zip.getNextEntry()) != null;) {
                 if (e.isDirectory()) continue;

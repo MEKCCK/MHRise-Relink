@@ -1,5 +1,5 @@
 R"lua(
-local apply = create_hud_transform()
+local apply = create_hud_transform(true)
 return function(dx, dy)
     local gui = sdk.get_managed_singleton('snow.gui.GuiManager')
     local object = gui and gui:get_field('guiHudItemActionSliderUIObject')

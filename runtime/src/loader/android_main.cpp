@@ -30,6 +30,7 @@
 #include "adrenotools/driver.h"
 #include "loader/crash.h"
 #include "loader/run.h"
+#include "loader/rise_back_key_policy.h"
 #include "nnsdk/host.h"
 #include "nnsdk/rutas.h"
 #include "nnsdk/ini.h"
@@ -349,6 +350,7 @@ enum RightAxes { kAxesAuto = 0, kAxesZ = 1, kAxesRx = 2 };
 struct PadSettings {
     float deadzone = 0.12f, trigger = 0.35f;
     int right_axes = kAxesAuto;
+    bool android_back_opens_settings = false;
     std::vector<std::pair<uint64_t, uint64_t>> combos;  // (los botones del mando que lo disparan, los que pulsa)
     // Button mapping (the settings menu): a controller key that presses these buttons instead of its usual one.
     // Analog triggers are read as BUTTON_L2 / BUTTON_R2 here and a hat as the DPAD keys, so they can be mapped too.
@@ -614,6 +616,15 @@ int32_t on_input(android_app* app, AInputEvent* event) {
                 swallow_up = false;
                 return 1;
             }
+            bool open_settings;
+            {
+                std::lock_guard lock(g_pad_mutex);
+                open_settings = g_pad.android_back_opens_settings;
+            }
+            const int32_t source = AInputEvent_getSource(event);
+            const bool gamepad = (source & AINPUT_SOURCE_GAMEPAD) == AINPUT_SOURCE_GAMEPAD ||
+                                 (source & AINPUT_SOURCE_DPAD) == AINPUT_SOURCE_DPAD;
+            if (rise_back_key::pass_to_android(open_settings, AInputEvent_getDeviceId(event), gamepad)) return 0;
         }
         // La lectura (por posición o por nombre) solo cuenta para A/B/X/Y: las demás teclas (volumen, atrás, las de otros
         // dispositivos) no preguntan por ella, y así no sueltan los botones de un mando al cambiar la de otro.
@@ -868,12 +879,14 @@ extern "C" JNIEXPORT void JNICALL Java_io_github_iamwilmar_mhriseport_GameActivi
 // Los ajustes del mando físico. combos: pares (botones del mando que lo disparan, botones que pulsa)
 extern "C" JNIEXPORT void JNICALL Java_io_github_iamwilmar_mhriseport_GameActivity_nativePad(JNIEnv* env, jclass, jfloat deadzone,
                                                                                             jfloat trigger, jint right_axes,
+                                                                                            jboolean android_back_opens_settings,
                                                                                             jlongArray combos,
                                                                                             jlongArray mapping) {
     PadSettings set;
     set.deadzone = std::fmin(0.6f, std::fmax(0.0f, deadzone));
     set.trigger = std::fmin(0.95f, std::fmax(0.05f, trigger));
     set.right_axes = right_axes >= kAxesAuto && right_axes <= kAxesRx ? right_axes : kAxesAuto;
+    set.android_back_opens_settings = android_back_opens_settings == JNI_TRUE;
     if (combos) {
         const jsize n = env->GetArrayLength(combos);
         if (jlong* p = env->GetLongArrayElements(combos, nullptr)) {

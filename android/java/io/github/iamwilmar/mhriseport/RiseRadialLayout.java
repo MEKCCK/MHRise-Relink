@@ -1,7 +1,11 @@
 package io.github.iamwilmar.mhriseport;
 
 final class RiseRadialLayout {
-    static final float HOME_X = 0.50f, HOME_Y = 0.50f, WIDTH = 0.36f, HEIGHT = 0.36f;
+    private static final float PREVIOUS_HOME_X = 0.72f, PREVIOUS_HOME_Y = 0.60f;
+    static final float HOME_X = 0.64f, HOME_Y = 0.84f, WIDTH = 0.12f, HEIGHT = 0.20f;
+
+    static float migrateX(float value) { return x(value + HOME_X - PREVIOUS_HOME_X); }
+    static float migrateY(float value) { return y(value + HOME_Y - PREVIOUS_HOME_Y); }
 
     static float x(float value) {
         return Float.isFinite(value) ? Math.max(WIDTH / 2, Math.min(1 - WIDTH / 2, value)) : HOME_X;

@@ -38,11 +38,13 @@ if ([IO.Path]::GetFullPath($properties.storeFile) -ne [IO.Path]::GetFullPath($ke
 }
 
 $buildRoot = [IO.Path]::GetFullPath((Join-Path $root 'build'))
-$apkPath = [IO.Path]::GetFullPath((Join-Path $buildRoot 'mhriseport-jp-mod-adapt-signed.apk'))
+$apkName = 'mhriseport-jp-mod-adapt-signed-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.apk'
+$apkPath = [IO.Path]::GetFullPath((Join-Path $buildRoot $apkName))
 if (-not $apkPath.StartsWith($buildRoot + [IO.Path]::DirectorySeparatorChar,
         [StringComparison]::OrdinalIgnoreCase)) {
     throw 'APK output must remain inside the repository build directory.'
 }
+if (Test-Path -LiteralPath $apkPath) { throw "Refusing to overwrite existing APK: $apkPath" }
 function ConvertTo-BashPath([string] $path, [string] $mode = '-m') {
     $result = & $cygpath $mode $path
     if ($LASTEXITCODE -ne 0) { throw 'Could not resolve a Git Bash path.' }

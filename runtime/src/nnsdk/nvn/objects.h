@@ -298,6 +298,9 @@ struct ProgramStage {
     // layouts del ejecutor van por ella y no por la dirección de la etapa: el juego crea varios programas con el mismo
     // código (MH Rise: 2200 etapas de 496 huellas en una partida) y cada uno llevaba sus propias pipelines. 0: sin traducir.
     uint64_t spirv_id = 0;
+    // The plain compute translation may be replaced after the background spirv-opt pass finishes.
+    bool async_opt_applied = false;
+    uint64_t async_opt_id = 0;
     // Clave con la que está en la caché de SPIR-V (program.cpp); a cero si no está (sin sección de control, caché
     // apagada). El ejecutor la apunta con cada pipeline nueva para crearla al arrancar la partida siguiente (precalentado).
     spirv_cache::Key cache_key;
@@ -369,6 +372,8 @@ extern ResourceRegistry<DescriptorPool> g_texture_pools, g_sampler_pools;
 Program* find_program(const void* program);
 // Traduce la etapa la primera vez que se usa (program.cpp); false si no se pudo.
 bool ensure_translated(ProgramStage& stage);
+// Installs an optimized translation finished by the background worker on the executor thread.
+bool refresh_async_shader(ProgramStage& stage);
 // The same, but a graphics stage that isn't in the SPIR-V cache yet goes to a background thread instead (program.cpp):
 // 0, done here as ensure_translated (stage.module says if it worked); 1, queued (draws with it wait).
 int translate_or_queue(ProgramStage& stage);

@@ -52,6 +52,16 @@ public final class RiseTouchModulesTest {
         check(pouch.tap(1, 104, 103, 500), "short pouch tap confirms");
         check(pouch.down(1, 100, 100, 1000, 600), "capture pouch cancel");
         pouch.cancel(); check(!pouch.tap(1, 100, 100, 700), "cancel cannot confirm pouch item");
+        java.util.HashSet<String> presetNames = new java.util.HashSet<>();
+        for (int slot = 1; slot <= LayoutFiles.PRESET_COUNT; slot++)
+            check(presetNames.add(LayoutFiles.presetFile(new java.io.File("root"), slot).getName()),
+                    "each layout preset has its own numbered file");
+        check(presetNames.size() == 20 && LayoutFiles.presetFile(new java.io.File("root"), 20).getName().equals("20.zip"),
+                "there are exactly twenty layout preset slots");
+        boolean invalidPreset = false;
+        try { LayoutFiles.presetFile(new java.io.File("root"), 0); }
+        catch (IllegalArgumentException expected) { invalidPreset = true; }
+        check(invalidPreset, "preset slot is range checked");
 
         RiseButtonPulse item = new RiseButtonPulse();
         item.add(Controls.L | Controls.A, 100);
@@ -99,6 +109,11 @@ public final class RiseTouchModulesTest {
         for (Controls.Ctl c : new Controls.Ctl[]{Controls.Ctl.HUD_WIREBUG, Controls.Ctl.HUD_SCROLL,
                 Controls.Ctl.HUD_RADIAL, Controls.Ctl.HUD_SHORTCUT})
             check(c.hud() && !c.combo() && !Controls.isButton(c), "HUD layout handle is not an input button");
+        check(Controls.isCustomIcon(Controls.Ctl.A, true) && Controls.isCustomIcon(Controls.Ctl.ZR, true),
+                "existing game buttons can replace their default drawing with a custom icon");
+        check(!Controls.isCustomIcon(Controls.Ctl.A, false) && !Controls.isCustomIcon(Controls.Ctl.MENU, true) &&
+                !Controls.isCustomIcon(Controls.Ctl.COMBO1, true),
+                "replacement icon requires an image on an existing game button");
         check(RiseWirebugLayout.x(Float.NaN) == RiseWirebugLayout.HOME_X, "wirebug invalid position defaults");
         check(RiseWirebugLayout.y(-1) == RiseWirebugLayout.HEIGHT / 2, "wirebug top clamp");
         check(RiseWeaponScrollLayout.x(2) == 1 - RiseWeaponScrollLayout.WIDTH / 2, "weapon scroll right clamp");
@@ -106,8 +121,18 @@ public final class RiseTouchModulesTest {
                 RiseItemBarLayout.HOME_X - RiseItemBarLayout.WIDTH / 2, "weapon scroll edit target stays clear of item pouch");
         check(RiseRadialLayout.x(Float.NaN) == RiseRadialLayout.HOME_X, "radial invalid position defaults");
         check(RiseRadialLayout.y(-1) == RiseRadialLayout.HEIGHT / 2, "radial top clamp");
+        check(Math.abs(RiseRadialLayout.HOME_X - .64f) < .001f && Math.abs(RiseRadialLayout.HOME_Y - .84f) < .001f,
+                "radial edit handle matches the gameplay HUD position");
+        check(Math.abs(RiseRadialLayout.migrateX(.72f) - RiseRadialLayout.HOME_X) < .001f &&
+                Math.abs(RiseRadialLayout.migrateY(.62f) - .86f) < .001f,
+                "radial saved positions migrate without losing user offsets");
         check(RiseShortcutLayout.x(2) == 1 - RiseShortcutLayout.WIDTH / 2, "shortcut right clamp");
         check(RiseShortcutLayout.y(2) == 1 - RiseShortcutLayout.HEIGHT / 2, "shortcut bottom clamp");
+        check(Math.abs(RiseShortcutLayout.HOME_X - .55f) < .001f && Math.abs(RiseShortcutLayout.HOME_Y - .66f) < .001f,
+                "shortcut edit handle matches the gameplay HUD position");
+        check(Math.abs(RiseShortcutLayout.migrateX(.42f) - RiseShortcutLayout.HOME_X) < .001f &&
+                Math.abs(RiseShortcutLayout.migrateY(.62f) - .76f) < .001f,
+                "shortcut saved positions migrate without losing user offsets");
         RiseFloatingStick floating = new RiseFloatingStick();
         check(!floating.down(1, 800, 800, 1000, 1000, 100), "right side is not floating stick");
         check(!floating.down(1, 100, 100, 1000, 1000, 100), "top menu area is excluded");
@@ -124,14 +149,18 @@ public final class RiseTouchModulesTest {
         check(!floating.active(), "pause/cancel releases origin");
         check(RiseMapLayout.x(Float.NaN) == RiseMapLayout.HOME_X, "map invalid position defaults");
         check(RiseMapLayout.x(-1) == RiseMapLayout.WIDTH / 2, "map left clamp");
-        check(Math.abs(RiseMapLayout.contentRight(2400, 1000, 16f / 9f) - .87037f) < .001f,
-                "map clamps to centered 16:9 content edge");
-        check(RiseMapLayout.contentRight(1920, 1080, 16f / 9f) == 1, "wide game content reaches screen edge");
-        check(RiseMapLayout.x(1, .87f) < .87f, "map stays inside content edge");
+        check(RiseMapLayout.x(1) == 1 - RiseMapLayout.WIDTH / 2, "map can reach the full-screen right edge");
+        check(RiseMapLayout.x(0) == RiseMapLayout.WIDTH / 2, "map can reach the full-screen left edge");
         check(RiseMapLayout.y(2) == 1 - RiseMapLayout.HEIGHT / 2, "map bottom clamp");
         check(RiseItemBarLayout.y(Float.POSITIVE_INFINITY) == RiseItemBarLayout.HOME_Y, "items invalid position defaults");
         check(RiseItemBarLayout.x(2) == 1 - RiseItemBarLayout.WIDTH / 2, "items right clamp");
         check(RiseItemBarLayout.offsetX(RiseItemBarLayout.HOME_X, 1000) == 0, "default items have no offset");
+        check(RiseItemBarLayout.WIDTH == .08f && RiseItemBarLayout.HEIGHT == .12f, "item handle fits the pouch HUD");
+        check(RiseWirebugLayout.WIDTH == .06f && RiseWirebugLayout.HEIGHT == .05f, "wirebug handle fits the icons");
+        check(RiseRadialLayout.WIDTH == .12f && RiseRadialLayout.HEIGHT == .20f, "radial handle is compact");
+        check(RiseShortcutLayout.WIDTH == .16f && RiseShortcutLayout.HEIGHT == .14f, "shortcut handle is compact");
+        check(RiseWeaponScrollLayout.WIDTH == .22f && RiseWeaponScrollLayout.HEIGHT == .20f,
+                "scroll handle encloses the icon and action prompts");
         RiseTouchOutput output = new RiseTouchOutput();
         check(output.changed(0, 0, 0, 0, 0, 0), "first packet always published");
         for (int i = 0; i < 1000; i++) check(!output.changed(0, 0, 0, 0, 0, 0), "idle packets suppressed");

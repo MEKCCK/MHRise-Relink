@@ -128,10 +128,11 @@ int main() {
         mapView, itemView, scrollView, radialView, shortcutView = makeView(1), makeView(2), makeView(8), makeView(9), makeView(10)
         quest = hudObject{refMapBehavior=hudObject{_view=mapView}}
         wirebugView = makeView(6)
+        currentItemView=itemView
         itemPanel = hudObject{address=2, pos={x=10,y=20,z=3}, writes=0,
             get_Position=function(s) return s.pos end,
             set_Position=function(s,p) s.pos=p; s.writes=s.writes+1 end,
-            get_Component=function() return hudObject{get_View=function() return itemView end} end}
+            get_Component=function() return hudObject{get_View=function() return currentItemView end} end}
         actionPanel = hudObject{address=3, pos={x=10,y=20,z=3}, writes=0,
             get_Position=function(s) return s.pos end,
             set_Position=function(s,p) s.pos=p; s.writes=s.writes+1 end,
@@ -141,12 +142,30 @@ int main() {
             assert(t=='snow.gui.GuiHud_ItemActionSlider')
             return slider
         end}
-        scrollPanel = hudObject{address=7, pos={x=10,y=20,z=3}, writes=0,
-            get_Position=function(s) return s.pos end,
-            set_Position=function(s,p) s.pos=p; s.writes=s.writes+1 end,
-            get_Component=function() return hudObject{get_View=function() return scrollView end} end}
+        function makeScrollPanel(address, x, y, parent)
+            return hudObject{address=address, pos={x=x,y=y,z=3}, writes=0, parent=parent,
+                get_Position=function(s) return s.pos end,
+                set_Position=function(s,p) s.pos=p; s.writes=s.writes+1 end,
+                get_Component=function() return hudObject{get_View=function() return scrollView end} end}
+        end
+        function screenPosition(node)
+            local x,y=0,0
+            while node do x=x+node.pos.x; y=y+node.pos.y; node=node.parent end
+            return x,y
+        end
+        scrollPanels = {}
+        scrollPanels[2]=makeScrollPanel(14,540,250,scrollView)
+        scrollPanels[6]=makeScrollPanel(18,-20,10,scrollPanels[2])
+        scrollPanels[1]=makeScrollPanel(7,2,3,scrollPanels[6])
+        scrollPanels[3]=makeScrollPanel(15,50,60,scrollPanels[2])
+        scrollPanels[4]=makeScrollPanel(16,20,20,scrollPanels[3])
+        scrollPanels[5]=makeScrollPanel(17,90,100,scrollView)
+        scrollPanels[7]=makeScrollPanel(19,1,1,scrollPanels[6]) -- Unexposed diamond decoration must move too.
+        greenRView=makeView(20)
         gui.get_refGuiHud_WeaponTechniqueMySet=function()
-            return hudObject{pnl_WeaponTechniqueMyset=scrollPanel}
+            return hudObject{pnl_scrollicon=scrollPanels[1], pnl_WeaponTechniqueMyset=scrollPanels[2],
+                pnl_ActionCommand1=scrollPanels[3], pnl_ActionCommand2=scrollPanels[4],
+                pnl_ActionCommand3=scrollPanels[5], pnl_Button=scrollPanels[6]}
         end
         gui.get_refGuiHud_HunterWire=function() return hudObject{root_HunterWire=wirebugView} end
         radialPanel = hudObject{address=11, pos={x=10,y=20,z=3}, writes=0,
@@ -194,21 +213,71 @@ int main() {
         , 1);
     lua_setglobal(L, "move_shortcut");
     run(L, R"lua(
+        local scrollStarts={}
+        for i,panel in ipairs(scrollPanels) do scrollStarts[i]={screenPosition(panel)} end
+        local function assertScrollGroup(dx,dy)
+            for i,panel in ipairs(scrollPanels) do
+                local x,y=screenPosition(panel)
+                assert(x==scrollStarts[i][1]+dx and y==scrollStarts[i][2]+dy,
+                    'scroll HUD member '..i..' drifted relative to the View')
+                assert(panel.writes==0) -- Only the View moves; child positions stay local.
+            end
+            local iconX,iconY=screenPosition(scrollPanels[1])
+            local baseX,baseY=screenPosition(scrollPanels[6])
+            assert(iconX-baseX==2 and iconY-baseY==3)
+            assert(greenRView.pos.x==10 and greenRView.pos.y==20 and greenRView.writes==0)
+        end
+        assert(not move_weapon_scroll(0,0) and scrollView.writes==0)
+        assertScrollGroup(0,0)
         assert(not move_map(0,0) and mapView.writes==0)
         assert(move_map(.1,.2) and mapView.pos.x==110 and mapView.pos.y==120 and mapView.pos.z==3)
         assert(itemView.writes==0) -- Separate transform state.
         for i=1,100 do assert(move_map(.1,.2)) end
         assert(mapView.writes==1 and mapView.pos.x==110) -- Never accumulates offsets.
         assert(move_items(-.2,-.1) and itemPanel.pos.x==-190 and itemPanel.pos.y==-30)
-        local slider = gui.guiHudItemActionSliderUIObject
+        local sliderUi = gui.guiHudItemActionSliderUIObject
         gui.guiHudItemActionSliderUIObject=nil
         assert(not move_items(-.2,-.1)) -- Keep the item layout baseline while its UI is temporarily absent.
-        gui.guiHudItemActionSliderUIObject=slider
+        gui.guiHudItemActionSliderUIObject=sliderUi
         assert(move_items(-.2,-.1) and itemPanel.pos.x==-190 and itemPanel.pos.y==-30)
-        assert(actionPanel.pos.x==10 and actionPanel.pos.y==20) -- Item layout leaves the action prompt alone.
+        itemPanel.pos={x=-150,y=-10,z=3} -- D-pad item selection can relayout the game panel; keep the chosen HUD position.
+        assert(move_items(-.2,-.1) and itemPanel.pos.x==-190 and itemPanel.pos.y==-30)
+        currentItemView=makeView(22) -- A recreated GUI view must retain the chosen screen position.
+        assert(move_items(-.2,-.1) and itemPanel.pos.x==-190 and itemPanel.pos.y==-30)
+        itemPanel=hudObject{address=23, pos={x=0,y=0,z=3}, writes=0,
+            get_Position=function(s) return s.pos end,
+            set_Position=function(s,p) s.pos=p; s.writes=s.writes+1 end,
+            get_Component=function() return hudObject{get_View=function() return currentItemView end} end}
+        slider._ItemPanel=itemPanel
+        local itemMoved=move_items(-.2,-.1)
+        assert(itemMoved and itemPanel.pos.x==-190 and itemPanel.pos.y==-30,
+            'recreated pouch panel: '..tostring(itemMoved)..','..tostring(itemPanel.pos.x)..','..tostring(itemPanel.pos.y))
+        assert(actionPanel.pos.x==10 and actionPanel.pos.y==20, 'item move changed action prompt: '..tostring(actionPanel.pos.x)..','..tostring(actionPanel.pos.y)) -- Item layout leaves the action prompt alone.
         assert(mapView.pos.x==110)
         assert(move_wirebug(.1,.2) and wirebugView.pos.x==110 and wirebugView.pos.y==120)
-        assert(move_weapon_scroll(-.1,.05) and scrollPanel.pos.x==-90 and scrollPanel.pos.y==45)
+        for i=1,100 do assert(move_wirebug(.1,.2)) end
+        assert(wirebugView.writes==1)
+        assert(move_weapon_scroll(-.1,.05))
+        assertScrollGroup(-100,25)
+        assert(scrollView.writes==1)
+        assert(move_weapon_scroll(.2,-.1))
+        assertScrollGroup(200,-50)
+        for i=1,100 do assert(move_weapon_scroll(.2,-.1)) end
+        assertScrollGroup(200,-50)
+        assert(scrollView.writes==2)
+        local previousScrollView=scrollView
+        scrollView=nil
+        assert(not move_weapon_scroll(.2,-.1))
+        scrollView=previousScrollView
+        assert(move_weapon_scroll(.2,-.1) and scrollView.writes==2)
+        assertScrollGroup(200,-50)
+        scrollView=makeView(24)
+        scrollView.pos={x=300,y=400,z=3}
+        scrollPanels[2].parent=scrollView
+        scrollPanels[5].parent=scrollView
+        assert(move_weapon_scroll(.2,-.1) and scrollView.writes==1)
+        assertScrollGroup(200,-50)
+        assert(itemView.writes==0 and radialView.writes==0 and shortcutView.writes==0)
         assert(move_radial(.1,.2) and radialPanel.pos.x==110 and radialPanel.pos.y==120)
         assert(move_shortcut(-.2,-.1) and shortcutPanel.pos.x==-190 and shortcutPanel.pos.y==-30)
         assert(radialPanel.pos.x==110 and radialPanel.pos.y==120) -- Independent radial transform.
@@ -237,7 +306,10 @@ int main() {
         assert(not pcall(move_items,.1,0))
         assert(move_map(.1,0) and mapView.pos.x==110) -- Item failure cannot block map.
         local scrollOk, scrollActive=pcall(move_weapon_scroll,0,0)
-        assert(scrollOk and not scrollActive and scrollPanel.pos.x==10 and scrollPanel.pos.y==20)
+        assert(scrollOk and not scrollActive)
+        assertScrollGroup(0,0)
+        assert(scrollView.pos.x==10 and scrollView.pos.y==20 and scrollView.writes==2)
+        assert(not move_wirebug(0,0) and wirebugView.pos.x==10 and wirebugView.pos.y==20)
         assert(not move_radial(0,0) and radialPanel.pos.x==10 and radialPanel.pos.y==20)
         assert(not move_shortcut(0,0) and shortcutPanel.pos.x==10 and shortcutPanel.pos.y==20)
     )lua");

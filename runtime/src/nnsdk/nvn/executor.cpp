@@ -3797,7 +3797,7 @@ void Executor::apply(const Command& c) {
                 // El compute va aparte: st_.stages solo lleva las etapas del pipeline gráfico.
                 if (v.program)
                     for (ProgramStage& ps : v.program->stages)
-                        if (ps.tried ? ps.module != VK_NULL_HANDLE : [&] {
+                        if (ps.tried ? (refresh_async_shader(ps), ps.module != VK_NULL_HANDLE) : [&] {
                                 LoadTimer timer(*this, kLdShader);  // solo la primera vez (traducir o de la caché)
                                 if (translate_or_queue(ps) == 1) {
                                     st_.pending_stages |= static_cast<uint32_t>(v.stages) & 31u;
@@ -10427,6 +10427,7 @@ void Executor::patch_overlay(std::map<uint64_t, Overlay>::iterator it, uint64_t 
 // vuelta antes de seguir, para que lo que venga después lo lea ya escrito.
 void Executor::dispatch(const cmd::Dispatch& v) {
     ProgramStage* cs = st_.compute;
+    if (cs) refresh_async_shader(*cs);
     uint32_t x = v.x, y = v.y, z = v.z;
     dispatches_++;
     maybe_split();

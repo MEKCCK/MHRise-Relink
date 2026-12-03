@@ -37,19 +37,6 @@ public final class GameActivity extends NativeActivity implements TouchPad.Host 
     static native void nativeTargetLock(int action);
     static native void nativeHudPosition(int part, float x, float y);
     @Override public int gameTouchState() { return nativeTouchState(); }
-    @Override public float gameContentRight(int width, int height) {
-        if (width <= 0 || height <= 0) return 1;
-        float aspect = 16f / 9f;
-        File folder = SettingsMenu.gameFolder(this);
-        if (folder != null) {
-            Ini ini = new Ini(folder);
-            if (ini.on("aspect_4_3")) aspect = 4f / 3f;
-            else if (ini.on("aspect_16_10")) aspect = 16f / 10f;
-            else if (ini.on("aspect_21_9")) aspect = 21f / 9f;
-            else if (ini.on("aspect_stretch")) return 1;
-        }
-        return RiseMapLayout.contentRight(width, height, aspect);
-    }
     @Override public void targetLock(int action) { nativeTargetLock(action); }
     @Override public void hudPosition(int part, float x, float y) { nativeHudPosition(part, x, y); }
     static native void nativeMenuPoint(int action, float x, float y);
@@ -57,7 +44,8 @@ public final class GameActivity extends NativeActivity implements TouchPad.Host 
     static native void nativeItemPouchPoint(int action, float x, float y);
     @Override public void itemPouchPoint(int action, float x, float y) { nativeItemPouchPoint(action, x, y); }
     static native void nativeTouchPoint(int action, float x, float y, long timeNs, int viewWidth, int viewHeight);
-    static native void nativePad(float deadzone, float trigger, int rightAxes, long[] combos, long[] mapping);
+    static native void nativePad(float deadzone, float trigger, int rightAxes, boolean androidBackOpensSettings,
+                                 long[] combos, long[] mapping);
     static native void nativeTextAnswer(int serial, String text);
     static native void nativeTurbo(boolean on);
     // Load after the NativeActivity has configured the game paths and driver environment.
@@ -463,11 +451,20 @@ public final class GameActivity extends NativeActivity implements TouchPad.Host 
     // Los ajustes del mando físico, al loader
     void applyPad() {
         try {
-            nativePad(controls.padDeadzone / 100f, controls.trigger / 100f, controls.rightAxes, controls.padCombos(),
-                    controls.padMapping());
+            nativePad(controls.padDeadzone / 100f, controls.trigger / 100f, controls.rightAxes,
+                    controls.androidBackOpensSettings, controls.padCombos(), controls.padMapping());
         } catch (UnsatisfiedLinkError e) {
             System.err.println("[controles] el loader no tiene nativePad: " + e);
         }
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (controls != null && controls.androidBackOpensSettings) {
+            openMenu();
+            return;
+        }
+        super.onBackPressed();
     }
 
     void refresh() {

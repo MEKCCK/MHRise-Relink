@@ -116,6 +116,7 @@ final class Controls {
     boolean itemBarTouch = true; // the lower-right hunting HUD: tap to use, horizontal swipe to change items
     boolean autoZr = false;
     boolean floatingLeftStick = false;
+    boolean androidBackOpensSettings = false;
     final float[][] place = new float[Ctl.values().length][3];
     final boolean[] shown = new boolean[Ctl.values().length];
     final int[] shape = new int[Ctl.values().length];  // SHAPES
@@ -207,6 +208,7 @@ final class Controls {
     }
 
     private void load() {
+        int layoutVersion = prefs.getInt("layout_version", 1);
         touchOn = prefs.getBoolean("tactil", touchOn);
         opacity = prefs.getInt("opacidad", opacity);
         size = prefs.getInt("tamano", size);
@@ -220,6 +222,7 @@ final class Controls {
         itemBarTouch = prefs.getBoolean("item_bar_touch", itemBarTouch);
         autoZr = prefs.getBoolean("auto_zr", autoZr);
         floatingLeftStick = prefs.getBoolean("floating_left_stick", floatingLeftStick);
+        androidBackOpensSettings = prefs.getBoolean("android_back_settings", androidBackOpensSettings);
         padDeadzone = prefs.getInt("zona_mando", padDeadzone);
         trigger = prefs.getInt("gatillo", trigger);
         rightAxes = prefs.getInt("stick_derecho", rightAxes);
@@ -263,8 +266,14 @@ final class Controls {
             image[c.ordinal()] = new java.io.File(images, c.name() + ".png").isFile();
         }
         // Layouts saved before camera swipe had the right stick on: hide it once, like a new install
-        if (prefs.getInt("layout_version", 1) < 2) shown[Ctl.RSTICK.ordinal()] = false;
+        if (layoutVersion < 2) shown[Ctl.RSTICK.ordinal()] = false;
+        if (layoutVersion == 2) {
+            float[] radial = place[Ctl.HUD_RADIAL.ordinal()], shortcut = place[Ctl.HUD_SHORTCUT.ordinal()];
+            radial[0] = RiseRadialLayout.migrateX(radial[0]); radial[1] = RiseRadialLayout.migrateY(radial[1]);
+            shortcut[0] = RiseShortcutLayout.migrateX(shortcut[0]); shortcut[1] = RiseShortcutLayout.migrateY(shortcut[1]);
+        }
         clampHudPositions();
+        if (layoutVersion == 2) edit().apply();
     }
 
     private void clampHudPositions() {
@@ -307,7 +316,8 @@ final class Controls {
                 .putBoolean("item_bar_touch", itemBarTouch).putBoolean("auto_zr", autoZr)
                 .putBoolean("grid", grid)
                 .putBoolean("floating_left_stick", floatingLeftStick)
-                .putString("disposicion", layout.toString()).putInt("layout_version", 2);
+                .putBoolean("android_back_settings", androidBackOpensSettings)
+                .putString("disposicion", layout.toString()).putInt("layout_version", 3);
         for (int i = 0; i < COMBOS; i++)
             e.putLong("combo" + i, combo[i]).putLong("combo_mando" + i, comboPad[i]).putInt("combo_key" + i, comboKey[i]);
         for (Ctl c : Ctl.values()) {
@@ -445,6 +455,8 @@ final class Controls {
     }
 
     static boolean isStick(Ctl c) { return c == Ctl.LSTICK || c == Ctl.RSTICK; }
+
+    static boolean isCustomIcon(Ctl c, boolean hasImage) { return hasImage && isButton(c) && !c.combo(); }
 
     // Whether its look was changed from the usual drawing (Edit layout: size and opacity aside)
     boolean styled(Ctl c) {

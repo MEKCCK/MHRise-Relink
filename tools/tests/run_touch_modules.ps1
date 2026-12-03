@@ -17,7 +17,7 @@ try {
     $jar = "$Sdk/platforms/android-33/android.jar"
     $classes = @('Controls', 'RiseItemBarTouch', 'RiseItemPouchTouch', 'RiseAutoZr', 'RiseTargetLock', 'RiseMenuPointerTouch', 'RiseButtonCameraSwipe', 'RiseButtonPulse',
         'RiseFloatingStick', 'RiseDpadToggle', 'RiseMapLayout', 'RiseItemBarLayout', 'RiseWirebugLayout',
-        'RiseWeaponScrollLayout', 'RiseRadialLayout', 'RiseShortcutLayout', 'RiseThermalBoost', 'RiseTouchOutput') |
+        'RiseWeaponScrollLayout', 'RiseRadialLayout', 'RiseShortcutLayout', 'RiseThermalBoost', 'RiseTouchOutput', 'LayoutFiles') |
         ForEach-Object { "$src/$_.java" }
     & "$Jdk/bin/javac.exe" -encoding UTF-8 -cp $jar -d "$Out/java" @classes "$PSScriptRoot/RiseItemBarTouchTest.java" "$PSScriptRoot/RiseTouchModulesTest.java"
     Check 'Java compile'
@@ -25,6 +25,9 @@ try {
         & "$Jdk/bin/java.exe" -cp "$Out/java;$jar" "io.github.iamwilmar.mhriseport.$test"
         Check $test
     }
+    & cl.exe /nologo /std:c++20 /EHsc /I "$root/runtime/src" "$PSScriptRoot/back_key_policy_test.cpp" "/Fo$Out/" "/Fe$Out/back_key_policy_test.exe"
+    Check 'Back key policy compile'
+    & "$Out/back_key_policy_test.exe"; Check 'Back key policy test'
     $ndk = "$Sdk/ndk/28.2.13676358/toolchains/llvm/prebuilt/windows-x86_64/sysroot/usr/include"
     foreach ($folder in @('vulkan', 'vk_video')) { Copy-Item -LiteralPath "$ndk/$folder" -Destination "$Out/include" -Recurse -Force }
     & cl.exe /nologo /std:c++20 /EHsc /I "$root/runtime/src" /I "$Out/include" "$PSScriptRoot/mhgu_display_test.cpp" "$root/runtime/src/nnsdk/nvn/mhgu_display.cpp" "$root/runtime/src/nnsdk/nvn/sampler_compat.cpp" "$root/runtime/src/nnsdk/nvn/depth_bias_compat.cpp" "/Fo$Out/" "/Fe$Out/mhgu_display_test.exe"
